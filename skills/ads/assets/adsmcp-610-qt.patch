@@ -1,0 +1,12 @@
+diff --git a/compat/addon/ads_mcp_bridge/_bootstrap.py b/compat/addon/ads_mcp_bridge/_bootstrap.py
+--- a/compat/addon/ads_mcp_bridge/_bootstrap.py
++++ b/compat/addon/ads_mcp_bridge/_bootstrap.py
+@@ -39,7 +39,7 @@ def start_python_yield() -> None:
+     """
+     global _python_yield_timer
+     from keysight.ads import de
+-    if str(de.version()) != "602" or _python_yield_timer is not None:
++    if str(de.version()) not in ("602", "610") or _python_yield_timer is not None:
+         return
+     from PySide2.QtCore import QTimer
+     from PySide2.QtWidgets import QApplication

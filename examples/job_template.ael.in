@@ -1,0 +1,51 @@
+decl __JOB_PREFIX___error_seen = 0;
+decl __JOB_PREFIX___error_code = "";
+decl __JOB_PREFIX___error_class = "";
+decl __JOB_PREFIX___error_op = "";
+decl __JOB_PREFIX___source_file = "";
+decl __JOB_PREFIX___source_line = "";
+
+defun __JOB_PREFIX___error_handler(code, class, op, source_file, source_line)
+{
+    __JOB_PREFIX___error_seen = 1;
+    __JOB_PREFIX___error_code = identify_value(code);
+    __JOB_PREFIX___error_class = identify_value(class);
+    __JOB_PREFIX___error_op = identify_value(op);
+    __JOB_PREFIX___source_file = identify_value(source_file);
+    __JOB_PREFIX___source_line = identify_value(source_line);
+}
+
+decl __JOB_PREFIX___old_handler = on_error(__JOB_PREFIX___error_handler);
+decl __JOB_PREFIX___phase = "example";
+decl __JOB_PREFIX___value = evaluate("6 * 7");
+
+on_error(__JOB_PREFIX___old_handler);
+
+decl __JOB_PREFIX___fp = fopen("__RESULT_FILE__", "w");
+if (__JOB_PREFIX___fp)
+{
+    if (__JOB_PREFIX___error_seen)
+    {
+        fprintf(
+            __JOB_PREFIX___fp,
+            "NONCE=__NONCE__\nSTATUS=ERROR\nPHASE=%s\nERROR_CODE=%s\nERROR_CLASS=%s\nERROR_OP=%s\nSOURCE_FILE=%s\nSOURCE_LINE=%s\nEND=__NONCE__\n",
+            __JOB_PREFIX___phase,
+            __JOB_PREFIX___error_code,
+            __JOB_PREFIX___error_class,
+            __JOB_PREFIX___error_op,
+            __JOB_PREFIX___source_file,
+            __JOB_PREFIX___source_line
+        );
+    }
+    else
+    {
+        fprintf(
+            __JOB_PREFIX___fp,
+            "NONCE=__NONCE__\nSTATUS=OK\nPHASE=%s\nRESULT=%s\nEND=__NONCE__\n",
+            __JOB_PREFIX___phase,
+            identify_value(__JOB_PREFIX___value)
+        );
+    }
+    fflush(__JOB_PREFIX___fp);
+    fclose(__JOB_PREFIX___fp);
+}

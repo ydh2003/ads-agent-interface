@@ -1,0 +1,12 @@
+Host lab-ads
+    HostName compute.example.org
+    User engineer
+
+Host lab-jump
+    HostName gateway.example.org
+    User engineer
+
+Host second-ads
+    HostName simulation.internal.example.org
+    User engineer
+    ProxyJump lab-jump

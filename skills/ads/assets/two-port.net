@@ -1,0 +1,5 @@
+R:Rseries IN OUT R=50 Ohm
+Port:Term1 IN 0 Num=1 Z=50 Ohm
+Port:Term2 OUT 0 Num=2 Z=50 Ohm
+S_Param:SP1 CalcS=yes CalcY=no CalcZ=no SweepVar="freq" SweepPlan="Sweep1"
+SweepPlan:Sweep1 Start=1 GHz Stop=2 GHz Lin=3

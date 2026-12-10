@@ -1,0 +1,3 @@
+interface:
+  display_name: "ADS Automation"
+  short_description: "Operate Keysight ADS on configured servers"
