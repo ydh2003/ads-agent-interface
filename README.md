@@ -3,8 +3,8 @@
 为 Keysight ADS 提供 Agent 控制的接口/桥接服务
 
 This repository provides an agent skill for Keysight ADS and a short-lived
-command-line bridge for sending one complete AEL job to an already-running
-ADS 2020 Update 2 process on Linux.
+command-line bridge for sending complete AEL jobs to an already-running ADS
+GUI on Linux.
 
 ## ADS Skill
 
@@ -15,14 +15,13 @@ netlist or workspace you want to use.
 
 | Tested ADS release | Workflows available from this checkout |
 | --- | --- |
-| 2017.01 | [Solve a text netlist and export the dataset](skills/ads/references/batch.md). |
+| 2017.01 | Batch solve and export. [Read an existing schematic, edit parameters, generate a netlist and solve](skills/ads/references/ads2017-workspace.md) with the AEL Relay and native solver. |
 | 2020 Update 2 | Batch solve and export. [Submit AEL jobs to a running GUI](skills/ads/references/legacy-ael.md) on the qualified v1 GEMX build. The v1 live check covered reading the workspace. |
 | 2025 | Batch solve and export. [Read or edit schematics and generate netlists](skills/ads/references/python.md) with bundled Python. The same-GUI workflow uses a separately installed ADSmcp add-on and the supplied compatibility patch for build 610. |
 
-The [validation record](docs/ADS_AGENT_WORKFLOW_VALIDATION.md) also describes
-legacy GUI Relay tests performed with a separate development checkout.
+See the [validation record](docs/ADS_AGENT_WORKFLOW_VALIDATION.md) for tested builds and workflows.
 
-## Legacy AEL bridge
+## ADS 2020 Update 2 direct AEL bridge
 
 The bridge does not start, stop, restart, or kill ADS. It discovers one ADS
 process owned by the selected user, freezes its identity, verifies the GEMX
@@ -56,7 +55,7 @@ generic cross-version RPC layer.
 For the technical background and the lessons from earlier bridge designs, see
 [`docs/TECHNICAL_RATIONALE.md`](docs/TECHNICAL_RATIONALE.md).
 
-## Supported scope
+## Direct GEMX compatibility
 
 The first release intentionally has a narrow compatibility boundary:
 
@@ -75,6 +74,7 @@ Other ADS releases and GEMX binaries are rejected rather than guessed. See
 
 ```text
 inspect                 Discover the existing ADS process without sending AEL
+install-relay           Prepare the X11 relay bootstrap for a selected ADS GUI
 run-job                 Execute one complete AEL job
 sim-snapshot            Record the current hpeesofsim baseline
 wait-simulation         Wait for one new simulator and fresh result evidence
@@ -121,9 +121,9 @@ This optional method only creates a convenient `ads-bridge-lite` command. It
 does not add runtime capabilities, and it is not required for normal use.
 
 Windows, macOS, and Linux workstations may be used for authoring and local
-tests. Real ADS discovery and GEMX execution require the qualified Linux host.
+tests. Live GUI operations require a supported Linux ADS installation.
 
-## Quick start
+## Direct GEMX quick start
 
 ADS must already be running. First perform read-only discovery:
 

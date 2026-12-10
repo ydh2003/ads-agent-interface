@@ -1,5 +1,6 @@
 * text=auto
 *.ael text eol=lf
+*.ael.in text eol=lf
 *.net text eol=lf
 *.patch text eol=lf
 *.py text eol=lf

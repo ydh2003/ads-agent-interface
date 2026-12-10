@@ -1,6 +1,6 @@
 # Send AEL to an existing legacy GUI
 
-Use ADS Bridge Lite v1 on the ADS server when an external command must run in the existing ADS 2020 Update 2 GUI. This route requires the qualified GEMX binary and an ADS session started with `-portmapper`. Check `docs/COMPATIBILITY.md` in the Bridge checkout. For ADS 2017.01 with a text netlist, follow the [native batch workflow](batch.md).
+Use the direct backend on the ADS server when an external command must run in the existing ADS 2020 Update 2 GUI. This route requires the qualified GEMX binary and an ADS session started with `-portmapper`. Check `docs/COMPATIBILITY.md` in the Bridge checkout. For ADS 2017.01, use the [workspace Relay workflow](ads2017-workspace.md) or [native batch](batch.md) for a staged netlist.
 
 Open the intended workspace and handle any library prompts in ADS before binding a Bridge job. Opening a workspace can change the GUI process's working directory, which the Bridge includes in its identity check. After an intentional workspace switch, run `inspect` again before further jobs. Run the CLI as the owner of the ADS process. Confirm the reported installation and process identity. Choose one serial job at a time and record the target workspace and cellview from the design context.
 

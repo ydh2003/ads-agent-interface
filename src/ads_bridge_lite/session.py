@@ -71,14 +71,16 @@ def _cmdline(path):
     )
 
 
-def _portmapper(tokens):
+def _portmapper(tokens, required=True):
     for index, token in enumerate(tokens):
         if token == "-portmapper" and index + 1 < len(tokens):
             try:
                 return int(tokens[index + 1])
             except ValueError:
                 raise SessionError("invalid ADS portmapper value")
-    raise SessionError("target ADS has no -portmapper argument")
+    if required:
+        raise SessionError("target ADS has no -portmapper argument")
+    return None
 
 
 def _proc_link(path, synthetic=False):
@@ -109,6 +111,10 @@ def _environment(path):
             "utf-8", "replace"
         )
     return values
+
+
+def read_process_environment(proc_root, pid):
+    return _environment(os.path.join(proc_root, str(pid), "environ"))
 
 
 def sanitize_loader_path(value, require_existing=True):
@@ -203,7 +209,10 @@ class AdsIdentity(object):
 
 
 class ProcfsAdsLocator(object):
-    def __init__(self, ads_user=None, uid=None, proc_root="/proc"):
+    def __init__(
+        self, ads_user=None, uid=None, proc_root="/proc", target_pid=None,
+        require_portmapper=True,
+    ):
         if ads_user is None:
             if uid is None:
                 uid = os.getuid()
@@ -217,13 +226,16 @@ class ProcfsAdsLocator(object):
         self.ads_user = ads_user
         self.uid = uid
         self.proc_root = os.path.abspath(proc_root)
+        self.target_pid = target_pid
+        self.require_portmapper = require_portmapper
 
     def _process_dir(self, pid):
         return os.path.join(self.proc_root, str(pid))
 
     def _matching_pids(self):
         matches = []
-        for name in os.listdir(self.proc_root):
+        names = os.listdir(self.proc_root) if self.target_pid is None else (str(self.target_pid),)
+        for name in names:
             if not name.isdigit():
                 continue
             process_dir = self._process_dir(int(name))
@@ -254,7 +266,7 @@ class ProcfsAdsLocator(object):
                 os.path.join(process_dir, "cwd"),
                 synthetic=self.proc_root != os.path.abspath("/proc"),
             ),
-            portmapper=_portmapper(tokens),
+            portmapper=_portmapper(tokens, required=self.require_portmapper),
             library=library,
             library_sha256=sha256_file(library),
             loader_components=loader,
@@ -263,6 +275,10 @@ class ProcfsAdsLocator(object):
     def locate(self):
         matches = self._matching_pids()
         if not matches:
+            if self.target_pid is not None:
+                raise SessionNotFound(
+                    "ADS PID {0} was not found for the selected user".format(self.target_pid)
+                )
             raise SessionNotFound("no existing ADS hpeesofde process found")
         if len(matches) != 1:
             raise MultipleSessions(

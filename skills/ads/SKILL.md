@@ -11,7 +11,7 @@ Select the SSH alias and ADS installation explicitly. Different installations ma
 | --- | --- |
 | Solve a staged ADS text netlist or read a dataset | Native `hpeesofsimScript` and `dsdump`. Follow [batch and results](references/batch.md). |
 | Read or change a schematic in automation mode | Bundled Design Environment Python SDK. Follow [schematic and GUI workflows](references/python.md). |
-| Read or change a user-selected ADS GUI | Bind to the exact session through a verified Python add-on on that build. For the qualified ADS 2020 Update 2 build, see [legacy AEL delivery](references/legacy-ael.md). |
+| Read or change a user-selected ADS GUI | Use a qualified Python add-on, or follow the [ADS 2017 workspace workflow](references/ads2017-workspace.md) for read, edit, netlist, and solve in a Relay-enabled ADS GUI. The qualified ADS 2020 Update 2 direct path uses [legacy AEL delivery](references/legacy-ael.md). |
 
 Treat import or installation checks as separate from live GUI and solver evidence. For edits, confirm the workspace and exact `library:cell:view`, instance and current value before writing. Use a workspace copy unless the user intends to change the selected live design. Use the vendor's native Python or AEL for operations beyond the helpers.
 

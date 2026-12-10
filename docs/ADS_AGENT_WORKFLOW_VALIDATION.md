@@ -54,3 +54,25 @@ builds the acceptance used the exported resistor in a two-port test netlist and
 solved it with that build's native CLI. The new datasets had S21 = 4/7.
 
 Validation used one isolated GUI at a time.
+
+## Existing workspace on ADS 2017.01
+
+On 2026-12-10 the public Relay workflow was exercised on ADS 2017.01
+`470.update0.2` and Python 3.6.8. The test used an isolated X11 instance, a
+startup menu hook, and a writable copy of the vendor's existing
+`FreqDependentRLCs` example workspace.
+
+1. Opened `resistor_freq:schematic`, extracted its complete baseline netlist,
+   ran its existing 1–10 GHz S-parameter sweep, and exported `resistor_freq.ds`.
+2. Attempted an edit with an incorrect expected value. The job rejected it and
+   the saved schematic file hash remained identical.
+3. Changed port `Term1.Z` from `50 Ohm` to `75 Ohm`, saved the schematic, and
+   confirmed its file hash changed. A separate job in the same ADS process
+   read back `75 Ohm`.
+4. The generated netlist contained `Z=75 Ohm` for `Term1`. The selected
+   installation's `hpeesofsimScript` and `dsdump` both exited successfully.
+   The new dataset hash differed from the baseline and both exports contained
+   the `SP1.SP` vectorset.
+
+The [workspace workflow](../skills/ads/references/ads2017-workspace.md)
+documents the required library access and dependency staging for other designs.

@@ -1,9 +1,10 @@
 # Compatibility
 
-ADS Bridge Lite deliberately uses a narrow, fail-closed compatibility model.
-Unknown ADS/GEMX binaries are rejected rather than probed dynamically.
+The direct GEMX backend uses the qualified ADS 2020 Update 2 library hash. The
+[ADS 2017 workspace workflow](../skills/ads/references/ads2017-workspace.md)
+uses the ADS-resident X11 menu Relay and the native solver on the ADS host.
 
-## Initial target
+## Direct GEMX target
 
 ```text
 Server operating system: Linux
@@ -38,6 +39,17 @@ in the same PID namespace. It must be able to read:
 
 The target ADS command line must contain `-portmapper`, and the mapped GEMX
 library and ADS loader directories must be readable.
+
+## ADS 2017 Relay requirements
+
+Use ADS 2017.01 on Linux, an accessible X11 desktop, and the GUI owner's OS
+account. The Relay requires `xwininfo`, `xprop`, `libX11.so.6`, and
+`libXtst.so.6`. The ADS Main window must expose the bootstrap's **ADS Bridge**
+menu. The CLI binds to the runtime directory, process ID and process start
+time. The workspace helper additionally checks the selected ADS installation,
+workspace, and schematic before submitting an edit.
+
+## Runtime directory
 
 Use an ASCII runtime path for the initial release, for example:
 

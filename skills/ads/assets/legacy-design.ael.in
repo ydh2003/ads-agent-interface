@@ -1,0 +1,105 @@
+decl __PREFIX___phase = "open-schematic";
+decl __PREFIX___before = "";
+decl __PREFIX___after = "";
+decl __PREFIX___error = "";
+decl __PREFIX___context = NULL;
+decl __PREFIX___restore = FALSE;
+
+defun __PREFIX___error_handler(code, class, op, file, line)
+{
+    __PREFIX___error = strcat(identify_value(code), "/", identify_value(class), " ",
+        identify_value(op), " at ", identify_value(file), ":", identify_value(line));
+}
+
+defun __PREFIX___parameter(context)
+{
+    decl it = db_create_inst_iter(context);
+    it = db_inst_iter_exclude_composite_children(it);
+    for (; db_inst_iter_is_valid(it); it = db_inst_iter_get_next(it))
+    {
+        decl instance = db_inst_iter_get_instance(it);
+        if (strcmp(db_get_instance_name(instance), __INSTANCE__) != 0)
+            continue;
+        decl parameter = db_find_inst_param_by_name(db_create_param_iter(instance), __PARAMETER__);
+        if (db_param_iter_is_valid(parameter))
+            return db_param_iter_get_display_value(parameter);
+        return NULL;
+    }
+    return NULL;
+}
+
+defun __PREFIX___work()
+{
+    if (strcmp(getcwd(), __WORKSPACE__) != 0)
+        return "ADS is no longer in the requested workspace";
+    decl context = de_get_current_design_context();
+    if (!context || strcmp(db_get_design_name(context), __CELLVIEW__) != 0)
+    {
+        context = de_get_design_context_from_name(__CELLVIEW__);
+        if (context)
+            de_show_context_in_new_window(context);
+    }
+    if (!context || strcmp(db_get_design_name(context), __CELLVIEW__) != 0
+        || strcmp(getcwd(), __WORKSPACE__) != 0 || __PREFIX___error != "")
+        return "ADS did not activate the requested schematic";
+    __PREFIX___context = context;
+
+    if (__ACTION__ != "netlist")
+    {
+        __PREFIX___phase = "read-parameter";
+        decl before = __PREFIX___parameter(context);
+        if (before == NULL || __PREFIX___error != "")
+            return "instance or parameter not found";
+        __PREFIX___before = before;
+        if (__ACTION__ == "read")
+            return "";
+        if (strcmp(before, __EXPECT__) != 0)
+            return "existing value differs from the expected value";
+
+        __PREFIX___phase = "set-parameter";
+        __PREFIX___restore = TRUE;
+        db_update_parameters_ex(context, list(__INSTANCE__, __PARAMETER__, __VALUE__));
+        decl after = __PREFIX___parameter(context);
+        if (after == NULL || strcmp(after, __VALUE__) != 0 || __PREFIX___error != "")
+            return "ADS readback differs from the requested value";
+        __PREFIX___after = after;
+    }
+
+    __PREFIX___phase = "generate-netlist";
+    decl netlist = de_netlist_create(context);
+    if (!netlist || !de_netlist_save(netlist, __NETLIST__) || __PREFIX___error != "")
+        return "failed to write a fresh netlist";
+
+    if (__ACTION__ == "set")
+    {
+        __PREFIX___phase = "save-schematic";
+        __PREFIX___restore = FALSE;
+        db_save_design_without_prompting(context);
+    }
+    return "";
+}
+
+decl __PREFIX___handler = on_error(__PREFIX___error_handler);
+decl __PREFIX___message = __PREFIX___work();
+if (__PREFIX___restore)
+{
+    db_update_parameters_ex(__PREFIX___context, list(__INSTANCE__, __PARAMETER__, __PREFIX___before));
+    decl restored = __PREFIX___parameter(__PREFIX___context);
+    if (restored == NULL || strcmp(restored, __PREFIX___before) != 0)
+        __PREFIX___message = strcat(__PREFIX___message, ". Check the unsaved parameter in ADS");
+}
+on_error(__PREFIX___handler);
+
+decl __PREFIX___fp = fopen(__RESULT__, "W");
+if (__PREFIX___fp)
+{
+    decl status = "OK";
+    if (__PREFIX___message != "" || __PREFIX___error != "")
+        status = "ERROR";
+    fprintf(__PREFIX___fp,
+        "NONCE=%s\nSTATUS=%s\nPHASE=%s\nCELLVIEW=%s\nBEFORE=%s\nAFTER=%s\nMESSAGE=%s\nAEL_ERROR=%s\nEND=%s\n",
+        __NONCE__, status, __PREFIX___phase, __CELLVIEW__,
+        __PREFIX___before, __PREFIX___after, __PREFIX___message, __PREFIX___error, __NONCE__);
+    fflush(__PREFIX___fp);
+    fclose(__PREFIX___fp);
+}

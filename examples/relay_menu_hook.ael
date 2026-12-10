@@ -1,0 +1,9 @@
+// Use with a site-managed ADS startup menu hook and a prepared Relay bootstrap.
+defun app_add_user_menus(winType)
+{
+    if (winType == MAIN_WINDOW)
+    {
+        load(expandenv("$ADS_BRIDGE_RELAY_BOOTSTRAP"), "CmdOp");
+        adsbr_relay_install_menu();
+    }
+}

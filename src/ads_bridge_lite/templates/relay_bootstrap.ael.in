@@ -1,0 +1,65 @@
+decl adsbr_relay_request_path = "__REQUEST_FILE__";
+decl adsbr_relay_ready_path = "__READY_FILE__";
+decl adsbr_relay_ads_start_ticks = "__ADS_START_TICKS__";
+decl adsbr_relay_busy = 0;
+
+defun adsbr_relay_write_ready()
+{
+    decl fp = fopen(adsbr_relay_ready_path, "W");
+    if (fp)
+    {
+        fprintf(
+            fp,
+            "ADS_PID=%s\nADS_START_TICKS=%s\nRELAY_READY=PASS\nTRANSPORT=x11-menu-file-queue\n",
+            identify_value(getpid()),
+            adsbr_relay_ads_start_ticks
+        );
+        fflush(fp);
+        fclose(fp);
+    }
+}
+
+defun adsbr_relay_cb()
+{
+    decl request_fp;
+    decl job_path;
+
+    if (adsbr_relay_busy)
+        return;
+    adsbr_relay_busy = 1;
+
+    request_fp = fopen(adsbr_relay_request_path, "R");
+    if (!request_fp)
+    {
+        adsbr_relay_busy = 0;
+        return;
+    }
+
+    job_path = fgets(request_fp);
+    fclose(request_fp);
+    remove(adsbr_relay_request_path);
+    load(job_path, "CmdOp");
+    adsbr_relay_busy = 0;
+}
+
+defun adsbr_relay_install_menu()
+{
+    add_menu(
+        "Process ADS Bridge Request",
+        "adsbr_relay_cb",
+        "User"
+    );
+    set_user_menu_label("ADS Bridge", "User");
+    adsbr_relay_write_ready();
+}
+
+defun app_add_user_menus(winType)
+{
+    if (winType == MAIN_WINDOW)
+        adsbr_relay_install_menu();
+}
+
+defun app_user_exit_func()
+{
+    remove(adsbr_relay_ready_path);
+}

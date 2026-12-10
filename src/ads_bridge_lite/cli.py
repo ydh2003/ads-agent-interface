@@ -4,6 +4,7 @@ from __future__ import print_function
 
 import argparse
 import getpass
+import math
 import os
 import sys
 import time
@@ -13,8 +14,10 @@ try:
 except ImportError:  # pragma: no cover - local Windows inspection only
     pwd = None
 
-from .backends.gemx_ads2020 import SUPPORTED_LIBRARY_SHA256
+from .backends.gemx_ads2020 import Ads2020GemxTransport, SUPPORTED_LIBRARY_SHA256
+from .backends.relay import ResidentRelayTransport, inspect_relay
 from .job import execute_job
+from .relay_install import check_x11_runtime, provision_relay, wait_for_relay
 from .session import ProcfsAdsLocator
 from .simulation import (
     DEFAULT_DSDUMP,
@@ -45,8 +48,27 @@ def _runtime_dir(args):
     return os.path.join(pwd.getpwnam(args.ads_user).pw_dir, "ads-bridge-lite-runtime")
 
 
+def _nonnegative_seconds(value):
+    seconds = float(value)
+    if not math.isfinite(seconds) or seconds < 0:
+        raise argparse.ArgumentTypeError("expected a finite nonnegative duration")
+    return seconds
+
+
 def _locator(args):
-    return ProcfsAdsLocator(ads_user=args.ads_user, proc_root=args.proc_root)
+    return ProcfsAdsLocator(
+        ads_user=args.ads_user, proc_root=args.proc_root, target_pid=args.ads_pid,
+        require_portmapper=args.transport == "direct",
+    )
+
+
+def _relay_manifest(args):
+    return os.path.join(_runtime_dir(args), "relay.json")
+
+
+def _print_relay(inspection):
+    print("RELAY_READY={0}".format(str(inspection.ready).lower()))
+    print("RELAY_REASON={0}".format(inspection.reason))
 
 
 def _print_identity(identity):
@@ -56,7 +78,8 @@ def _print_identity(identity):
     print(
         "LIBGEMX_SUPPORTED={0}".format(
             "true"
-            if identity.library_sha256 == SUPPORTED_LIBRARY_SHA256
+            if identity.portmapper is not None
+            and identity.library_sha256 == SUPPORTED_LIBRARY_SHA256
             else "false"
         )
     )
@@ -79,20 +102,61 @@ def _ensure_loader_environment(identity):
 def command_inspect(args):
     identity = _locator(args).locate()
     _print_identity(identity)
+    if args.transport == "relay":
+        inspection = inspect_relay(_relay_manifest(args), identity)
+        _print_relay(inspection)
+    return 0
+
+
+def command_install_relay(args):
+    check_x11_runtime()
+    locator = _locator(args)
+    identity = locator.locate()
+    files = provision_relay(
+        identity, args.proc_root, _runtime_dir(args), _relay_manifest(args),
+        display=args.display, xauthority=args.xauthority,
+        menu_x=args.menu_x, menu_y=args.menu_y,
+    )
+    _print_identity(identity)
+    print("RELAY_BOOTSTRAP={0}".format(files["bootstrap_path"]))
+    print('RELAY_ADS_ACTION_1=load("{0}", "CmdOp");'.format(
+        files["bootstrap_path"].replace("\\", "\\\\").replace('"', '\\"')
+    ))
+    print("RELAY_ADS_ACTION_2=adsbr_relay_install_menu();")
+    sys.stdout.flush()
+    if args.wait_seconds:
+        _print_relay(wait_for_relay(locator, identity, files["manifest_path"], args.wait_seconds))
     return 0
 
 
 def command_run_job(args):
     locator = _locator(args)
     identity = locator.locate()
-    if identity.library_sha256 != SUPPORTED_LIBRARY_SHA256:
-        raise RuntimeError(
-            "current ADS GEMX library hash is not qualified for v1 CLI"
-        )
-    _ensure_loader_environment(identity)
-
+    if args.workspace and identity.cwd != os.path.realpath(args.workspace):
+        raise RuntimeError("selected ADS is not in the requested workspace")
+    if args.require_install:
+        executable = os.path.realpath(os.path.join(args.proc_root, str(identity.pid), "exe"))
+        installation = os.path.realpath(args.require_install)
+        if os.path.commonpath((installation, executable)) != installation:
+            raise RuntimeError("selected ADS process is outside the requested installation")
     runtime_dir = _runtime_dir(args)
     result_file = os.path.join(runtime_dir, "result.txt")
+    if args.transport == "relay":
+        inspection = inspect_relay(_relay_manifest(args), identity)
+        if not inspection.ready:
+            raise RuntimeError("relay is not ready: {}".format(inspection.reason))
+
+        def transport_factory(current):
+            ready = inspect_relay(_relay_manifest(args), current)
+            if not ready.ready:
+                raise RuntimeError("relay is not ready: {}".format(ready.reason))
+            return ResidentRelayTransport(ready.endpoint, args.relay_timeout)
+    else:
+        if identity.library_sha256 != SUPPORTED_LIBRARY_SHA256:
+            raise RuntimeError("current ADS GEMX library hash is not qualified for v1 CLI")
+        _ensure_loader_environment(identity)
+        transport_factory = Ads2020GemxTransport
+
     _print_identity(identity)
     actual_sha256, command, transport, result = execute_job(
         identity=identity,
@@ -104,11 +168,15 @@ def command_run_job(args):
         nonce=args.nonce,
         result_timeout=args.result_timeout,
         expected_marker=args.expected_marker,
+        transport_factory=transport_factory,
     )
     print("JOB_SHA256={0}".format(actual_sha256))
     print("TRANSPORT_COMMAND={0!r}".format(command))
-    print("AEMX_SEND_RESULT={0}".format(transport.send_result))
-    print("TERMINAL_TYPE={0}".format(transport.terminal_type))
+    if args.transport == "direct":
+        print("AEMX_SEND_RESULT={0}".format(transport.send_result))
+        print("TERMINAL_TYPE={0}".format(transport.terminal_type))
+    else:
+        print("RELAY_WAIT_MODE={0}".format(transport.wait_mode))
     print("TERMINAL_PAYLOAD={0!r}".format(transport.terminal_payload))
     print("ADS_PID_UNCHANGED=true")
     print("RESULT_FILE_CURRENT=true")
@@ -212,10 +280,22 @@ def build_parser():
     parser.set_defaults(handler=None)
     parser.add_argument("--ads-user", default=_default_user())
     parser.add_argument("--proc-root", default="/proc")
+    parser.add_argument("--ads-pid", type=int)
     subparsers = parser.add_subparsers(dest="command")
 
     inspect_parser = subparsers.add_parser("inspect")
+    inspect_parser.add_argument("--transport", choices=("direct", "relay"), default="direct")
+    inspect_parser.add_argument("--runtime-dir")
     inspect_parser.set_defaults(handler=command_inspect)
+
+    install_parser = subparsers.add_parser("install-relay")
+    install_parser.add_argument("--runtime-dir", required=True)
+    install_parser.add_argument("--display")
+    install_parser.add_argument("--xauthority")
+    install_parser.add_argument("--menu-x", type=int, default=375)
+    install_parser.add_argument("--menu-y", type=int, default=10)
+    install_parser.add_argument("--wait-seconds", type=_nonnegative_seconds, default=0)
+    install_parser.set_defaults(handler=command_install_relay, transport="relay")
 
     run_parser = subparsers.add_parser("run-job")
     run_parser.add_argument("--runtime-dir")
@@ -224,6 +304,10 @@ def build_parser():
     run_parser.add_argument("--nonce", required=True)
     run_parser.add_argument("--result-timeout", type=float, default=5.0)
     run_parser.add_argument("--expected-marker")
+    run_parser.add_argument("--workspace", help="require ADS's current workspace path")
+    run_parser.add_argument("--require-install", help="require the ADS executable to belong to this installation")
+    run_parser.add_argument("--transport", choices=("direct", "relay"), default="direct")
+    run_parser.add_argument("--relay-timeout", type=_nonnegative_seconds, default=10.0)
     run_parser.set_defaults(handler=command_run_job)
 
     snapshot_parser = subparsers.add_parser("sim-snapshot")
