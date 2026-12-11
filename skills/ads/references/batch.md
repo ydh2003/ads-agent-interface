@@ -4,6 +4,10 @@ With the selected site profile active on Linux, stage a text ADS netlist and any
 
 Copy [solve_netlist.py](../scripts/solve_netlist.py) to the ADS host and run with Python 3.6 or newer. The expected dataset name depends on the input netlist and its options. Specify the known output path relative to the staged directory. The bundled two-port netlist writes `two-port.net.ds` when run as shown.
 
+The ADS 2017.01 batch solver and dataset exporter were verified with both
+`DISPLAY` and `XAUTHORITY` unset. Use a staged netlist for work that needs
+to run without an X11 server.
+
 ```bash
 source "$profile"
 python3 "$helpers/solve_netlist.py" --run-dir "$run_dir" \

@@ -4,6 +4,7 @@ from __future__ import print_function
 
 import argparse
 import getpass
+import json
 import math
 import os
 import sys
@@ -14,11 +15,13 @@ try:
 except ImportError:  # pragma: no cover - local Windows inspection only
     pwd = None
 
+from . import __version__, updates
+from .backends.atspi import AtspiUnavailable, prepare_atspi_trigger
 from .backends.gemx_ads2020 import Ads2020GemxTransport, SUPPORTED_LIBRARY_SHA256
 from .backends.relay import ResidentRelayTransport, inspect_relay
 from .job import execute_job
 from .relay_install import check_x11_runtime, provision_relay, wait_for_relay
-from .session import ProcfsAdsLocator
+from .session import ProcfsAdsLocator, read_process_environment
 from .simulation import (
     DEFAULT_DSDUMP,
     ProcfsSimulatorLocator,
@@ -109,7 +112,6 @@ def command_inspect(args):
 
 
 def command_install_relay(args):
-    check_x11_runtime()
     locator = _locator(args)
     identity = locator.locate()
     files = provision_relay(
@@ -127,6 +129,22 @@ def command_install_relay(args):
     if args.wait_seconds:
         _print_relay(wait_for_relay(locator, identity, files["manifest_path"], args.wait_seconds))
     return 0
+
+
+def _relay_transport(endpoint, args):
+    if args.relay_trigger != "x11":
+        try:
+            trigger = prepare_atspi_trigger(
+                endpoint.ads_pid, read_process_environment(args.proc_root, endpoint.ads_pid),
+                args.relay_timeout,
+            )
+        except AtspiUnavailable:
+            if args.relay_trigger == "atspi":
+                raise
+        else:
+            return ResidentRelayTransport(endpoint, args.relay_timeout, trigger, trigger_name="atspi")
+    check_x11_runtime()
+    return ResidentRelayTransport(endpoint, args.relay_timeout)
 
 
 def command_run_job(args):
@@ -150,7 +168,7 @@ def command_run_job(args):
             ready = inspect_relay(_relay_manifest(args), current)
             if not ready.ready:
                 raise RuntimeError("relay is not ready: {}".format(ready.reason))
-            return ResidentRelayTransport(ready.endpoint, args.relay_timeout)
+            return _relay_transport(ready.endpoint, args)
     else:
         if identity.library_sha256 != SUPPORTED_LIBRARY_SHA256:
             raise RuntimeError("current ADS GEMX library hash is not qualified for v1 CLI")
@@ -275,13 +293,33 @@ def command_wait_simulator_exit(args):
     return 0
 
 
+def command_check_update(args):
+    report = updates.check_update(refresh=True)
+    if args.json:
+        print(json.dumps(report, sort_keys=True))
+    else:
+        messages = {
+            "update-available": "Installed {current_version}. New version {latest_tag} at {version_url}",
+            "up-to-date": "Installed {current_version}. Latest published tag is {latest_tag}.",
+            "no-version-tags": "Installed {current_version}. No version tags have been published.",
+            "unavailable": "Installed {current_version}. Could not check GitHub for version tags.",
+        }
+        print(messages[report["status"]].format(**report))
+    return 2 if report["status"] == "unavailable" else 0
+
+
 def build_parser():
     parser = argparse.ArgumentParser(prog="ads-bridge-lite")
     parser.set_defaults(handler=None)
+    parser.add_argument("--version", action="version", version="%(prog)s " + __version__)
     parser.add_argument("--ads-user", default=_default_user())
     parser.add_argument("--proc-root", default="/proc")
     parser.add_argument("--ads-pid", type=int)
     subparsers = parser.add_subparsers(dest="command")
+
+    update_parser = subparsers.add_parser("check-update", help="check published version tags")
+    update_parser.add_argument("--json", action="store_true", help="emit one JSON report")
+    update_parser.set_defaults(handler=command_check_update)
 
     inspect_parser = subparsers.add_parser("inspect")
     inspect_parser.add_argument("--transport", choices=("direct", "relay"), default="direct")
@@ -307,6 +345,10 @@ def build_parser():
     run_parser.add_argument("--workspace", help="require ADS's current workspace path")
     run_parser.add_argument("--require-install", help="require the ADS executable to belong to this installation")
     run_parser.add_argument("--transport", choices=("direct", "relay"), default="direct")
+    run_parser.add_argument(
+        "--relay-trigger", choices=("auto", "atspi", "x11"), default="auto",
+        help="select the relay menu trigger (auto tries AT-SPI before X11)",
+    )
     run_parser.add_argument("--relay-timeout", type=_nonnegative_seconds, default=10.0)
     run_parser.set_defaults(handler=command_run_job)
 
@@ -351,4 +393,6 @@ def main(argv=None):
     except Exception as exc:
         sys.stderr.write("BRIDGE_ERROR={0}\n".format(exc))
         code = 2
+    if args.command in ("inspect", "run-job"):
+        updates.notify_on_use()
     raise SystemExit(code)

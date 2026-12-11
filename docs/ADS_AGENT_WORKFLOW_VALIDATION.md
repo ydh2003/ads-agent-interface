@@ -76,3 +76,52 @@ startup menu hook, and a writable copy of the vendor's existing
 
 The [workspace workflow](../skills/ads/references/ads2017-workspace.md)
 documents the required library access and dependency staging for other designs.
+
+## Submit while a schematic window is active
+
+On 2026-12-11, ADS 2017.01 `470.update0.2` ran in an isolated Xvfb
+display with Metacity 2.34.13. With `disable-workarounds=true` and
+`raise-on-click=false`, a maximized `resistor_freq` schematic covered the
+Main menu. Commit `5bec344` returned `ADS Bridge menu popup did not appear`
+with the schematic in front. The request file was cleared and the AEL result
+file was empty. Submitting the same calculation with Main in front returned
+`42`. [GitHub issue #1](https://github.com/ydh2003/ads-agent-interface/issues/1)
+
+With the X11 fallback fix, two consecutive jobs started with the schematic in front
+returned `42` with matching nonces and unchanged ADS process identity.
+The schematic regained focus after each job. The same checks passed with
+default Metacity settings and with Mutter 3.28.3. A separate Xvfb run without
+a window manager verified that relay jobs still complete with the schematic
+open.
+
+The same ADS build was exercised through the CLI with the `resistor_freq`
+schematic in front. The ADS GUI was already running when the desktop AT-SPI
+service first registered with screen-reader support enabled. Automatic
+selection and explicit `--relay-trigger atspi` each returned `42` with the
+expected nonce and unchanged ADS process identity. The sender discovered the
+bus from the target ADS process, with its own display and D-Bus environment
+unset. Connection tracing recorded no X11 connection from the sender and
+the schematic kept focus throughout both jobs.
+
+The workspace helper also read back `Term1.Z = 50 Ohm` over AT-SPI and
+forwarded a version notice from a simulated published tag to stderr. On a
+session with the ADS PID absent from AT-SPI, explicit AT-SPI selection reported
+the missing registration before submission. Automatic selection completed
+through X11 and restored the schematic's focus. All 52 unit tests passed on
+Linux with Python 3.6.8.
+
+## Solve and edit without an X11 server
+
+On 2026-12-11, ADS 2017.01 `470.update0.2` solved the two-port fixture and
+exported the dataset with `DISPLAY` and `XAUTHORITY` unset. The expected
+three sweep points had real S11 = 1/3 and S21 = 2/3. In the same build,
+`ads -m` failed to connect to a display, and the Qt offscreen launch
+crashed before the startup AEL wrote its marker.
+
+The Linux ADS 2025 `610.shp` SDK import requires a nonempty `DISPLAY`.
+With the bundled Qt offscreen plugin and an invalid display address,
+a standalone SDK process read 50 ohms, saved 75 ohms, reopened the
+workspace to confirm it, and generated the netlist with `design.py --headless`.
+Connect tracing found no X11 connection during fixture creation or the SDK
+operations. The native solver and exporter succeeded, with real S21 = 4/7
+at 1, 1.5 and 2 GHz. [Standalone schematic workflow](../skills/ads/references/python.md#run-without-an-x11-server)

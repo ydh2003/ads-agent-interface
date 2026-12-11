@@ -2,7 +2,7 @@
 
 The direct GEMX backend uses the qualified ADS 2020 Update 2 library hash. The
 [ADS 2017 workspace workflow](../skills/ads/references/ads2017-workspace.md)
-uses the ADS-resident X11 menu Relay and the native solver on the ADS host.
+uses the ADS-resident menu Relay and the native solver on the ADS host.
 
 ## Direct GEMX target
 
@@ -42,12 +42,13 @@ library and ADS loader directories must be readable.
 
 ## ADS 2017 Relay requirements
 
-Use ADS 2017.01 on Linux, an accessible X11 desktop, and the GUI owner's OS
-account. The Relay requires `xwininfo`, `xprop`, `libX11.so.6`, and
-`libXtst.so.6`. The ADS Main window must expose the bootstrap's **ADS Bridge**
-menu. The CLI binds to the runtime directory, process ID and process start
-time. The workspace helper additionally checks the selected ADS installation,
-workspace, and schematic before submitting an edit.
+Use ADS 2017.01 on Linux and run as the GUI owner's OS account. The ADS Main
+window must expose the bootstrap's **ADS Bridge** menu. AT-SPI requires
+`gdbus` and an ADS process registered on its desktop accessibility bus.
+The X11 trigger requires an unlocked desktop plus `xwininfo`, `xprop`,
+`libX11.so.6`, and `libXtst.so.6`. The CLI binds to the runtime directory,
+process ID and process start time. The workspace helper also checks the ADS
+installation, workspace, and schematic before submitting an edit.
 
 ## Runtime directory
 

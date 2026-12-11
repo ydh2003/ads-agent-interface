@@ -1,0 +1,31 @@
+name: Bug report
+description: Report a reproducible ADS Bridge Lite or ADS Skill failure.
+body:
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include the bridge version or commit, ADS build, OS, and transport.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Use a minimal fixture or reduced example. Keep private designs, logs, paths, and credentials out of the report.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and actual behavior
+      description: Include the exact shareable error and the result or exit status.
+    validations:
+      required: true
+  - type: textarea
+    id: version_check
+    attributes:
+      label: Version and issue checks
+      description: Include the newest published tag or check result, any fix you tested, and related issues.
+    validations:
+      required: true

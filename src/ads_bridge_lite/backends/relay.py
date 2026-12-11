@@ -10,6 +10,7 @@ import stat
 import subprocess
 import tempfile
 import time
+from contextlib import contextmanager
 
 
 PROTOCOL = "ads-bridge-relay-v1"
@@ -61,6 +62,23 @@ class _XButtonEvent(ctypes.Structure):
         ("button", ctypes.c_uint),
         ("same_screen", ctypes.c_int),
     ]
+
+
+class _XClientMessageEvent(ctypes.Structure):
+    _fields_ = [
+        ("type", ctypes.c_int),
+        ("serial", ctypes.c_ulong),
+        ("send_event", ctypes.c_int),
+        ("display", ctypes.c_void_p),
+        ("window", ctypes.c_ulong),
+        ("message_type", ctypes.c_ulong),
+        ("format", ctypes.c_int),
+        ("data", ctypes.c_long * 5),
+    ]
+
+
+class _XEvent(ctypes.Union):
+    _fields_ = [("client", _XClientMessageEvent), ("pad", ctypes.c_long * 24)]
 
 
 class RelayError(RuntimeError):
@@ -176,6 +194,30 @@ def _x11_environment(endpoint):
     return environment
 
 
+@contextmanager
+def _x11_display(x11, endpoint):
+    x11.XOpenDisplay.argtypes = (ctypes.c_char_p,)
+    x11.XOpenDisplay.restype = ctypes.c_void_p
+    x11.XCloseDisplay.argtypes = (ctypes.c_void_p,)
+    prior_xauthority = os.environ.get("XAUTHORITY")
+    if endpoint.xauthority:
+        os.environ["XAUTHORITY"] = endpoint.xauthority
+    try:
+        display = x11.XOpenDisplay(endpoint.display.encode("ascii"))
+    finally:
+        if endpoint.xauthority:
+            if prior_xauthority is None:
+                os.environ.pop("XAUTHORITY", None)
+            else:
+                os.environ["XAUTHORITY"] = prior_xauthority
+    if not display:
+        raise RelayError("cannot open relay X11 display")
+    try:
+        yield display
+    finally:
+        x11.XCloseDisplay(display)
+
+
 def _window_ids(endpoint, title_pattern):
     try:
         output = subprocess.check_output(
@@ -214,11 +256,48 @@ def _window_ids(endpoint, title_pattern):
     return matches
 
 
+def _active_x11_window(endpoint):
+    try:
+        output = subprocess.check_output(
+            ["xprop", "-root", "_NET_ACTIVE_WINDOW"],
+            env=_x11_environment(endpoint),
+            stderr=subprocess.STDOUT,
+        ).decode("ascii", "replace")
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise RelayError("cannot read active X11 window: {0}".format(exc))
+    match = re.search(r"window id #\s*(0x[0-9a-fA-F]+)\s*$", output)
+    return int(match.group(1), 16) if match else None
+
+
+def _request_x11_activation(endpoint, window_id, active_window):
+    # XRaiseWindow only raises the client inside its frame under a reparenting WM.
+    x11 = ctypes.CDLL("libX11.so.6")
+    with _x11_display(x11, endpoint) as display:
+        x11.XDefaultRootWindow.argtypes = (ctypes.c_void_p,)
+        x11.XDefaultRootWindow.restype = ctypes.c_ulong
+        x11.XInternAtom.argtypes = (ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int)
+        x11.XInternAtom.restype = ctypes.c_ulong
+        x11.XSendEvent.argtypes = (
+            ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_long,
+            ctypes.POINTER(_XEvent),
+        )
+        event = _XEvent()
+        event.client.type = 33  # ClientMessage
+        event.client.display = display
+        event.client.window = window_id
+        event.client.message_type = x11.XInternAtom(display, b"_NET_ACTIVE_WINDOW", 0)
+        event.client.format = 32
+        event.client.data[0] = 2  # Pager source indication for a user-directed activation.
+        event.client.data[2] = active_window
+        root = x11.XDefaultRootWindow(display)
+        substructure_events = (1 << 19) | (1 << 20)
+        if not x11.XSendEvent(display, root, 0, substructure_events, ctypes.byref(event)):
+            raise RelayError("cannot request X11 window activation")
+
+
 def _x11_click(endpoint, window_id, x, y, direct_event=False):
     x11 = ctypes.CDLL("libX11.so.6")
     xtst = ctypes.CDLL("libXtst.so.6")
-    x11.XOpenDisplay.argtypes = (ctypes.c_char_p,)
-    x11.XOpenDisplay.restype = ctypes.c_void_p
     x11.XRaiseWindow.argtypes = (ctypes.c_void_p, ctypes.c_ulong)
     x11.XSetInputFocus.argtypes = (
         ctypes.c_void_p,
@@ -243,7 +322,6 @@ def _x11_click(endpoint, window_id, x, y, direct_event=False):
         ctypes.c_int,
     )
     x11.XSync.argtypes = (ctypes.c_void_p, ctypes.c_int)
-    x11.XCloseDisplay.argtypes = (ctypes.c_void_p,)
     x11.XSendEvent.argtypes = (
         ctypes.c_void_p,
         ctypes.c_ulong,
@@ -257,18 +335,7 @@ def _x11_click(endpoint, window_id, x, y, direct_event=False):
         ctypes.c_int,
         ctypes.c_ulong,
     )
-    prior_xauthority = os.environ.get("XAUTHORITY")
-    if endpoint.xauthority:
-        os.environ["XAUTHORITY"] = endpoint.xauthority
-    display = x11.XOpenDisplay(endpoint.display.encode("ascii"))
-    if not display:
-        if endpoint.xauthority:
-            if prior_xauthority is None:
-                os.environ.pop("XAUTHORITY", None)
-            else:
-                os.environ["XAUTHORITY"] = prior_xauthority
-        raise RelayError("cannot open relay X11 display")
-    try:
+    with _x11_display(x11, endpoint) as display:
         attributes = _XWindowAttributes()
         if not x11.XGetWindowAttributes(
             display, window_id, ctypes.byref(attributes)
@@ -315,20 +382,11 @@ def _x11_click(endpoint, window_id, x, y, direct_event=False):
                 raise RelayError("relay X11 button release failed")
         x11.XSync(display, 0)
         time.sleep(0.15)
-    finally:
-        x11.XCloseDisplay(display)
-        if endpoint.xauthority:
-            if prior_xauthority is None:
-                os.environ.pop("XAUTHORITY", None)
-            else:
-                os.environ["XAUTHORITY"] = prior_xauthority
 
 
 def _x11_press_key(endpoint, window_id, keysym):
     x11 = ctypes.CDLL("libX11.so.6")
     xtst = ctypes.CDLL("libXtst.so.6")
-    x11.XOpenDisplay.argtypes = (ctypes.c_char_p,)
-    x11.XOpenDisplay.restype = ctypes.c_void_p
     x11.XRaiseWindow.argtypes = (ctypes.c_void_p, ctypes.c_ulong)
     x11.XSetInputFocus.argtypes = (
         ctypes.c_void_p,
@@ -339,25 +397,13 @@ def _x11_press_key(endpoint, window_id, keysym):
     x11.XKeysymToKeycode.argtypes = (ctypes.c_void_p, ctypes.c_ulong)
     x11.XKeysymToKeycode.restype = ctypes.c_uint
     x11.XSync.argtypes = (ctypes.c_void_p, ctypes.c_int)
-    x11.XCloseDisplay.argtypes = (ctypes.c_void_p,)
     xtst.XTestFakeKeyEvent.argtypes = (
         ctypes.c_void_p,
         ctypes.c_uint,
         ctypes.c_int,
         ctypes.c_ulong,
     )
-    prior_xauthority = os.environ.get("XAUTHORITY")
-    if endpoint.xauthority:
-        os.environ["XAUTHORITY"] = endpoint.xauthority
-    display = x11.XOpenDisplay(endpoint.display.encode("ascii"))
-    if not display:
-        if endpoint.xauthority:
-            if prior_xauthority is None:
-                os.environ.pop("XAUTHORITY", None)
-            else:
-                os.environ["XAUTHORITY"] = prior_xauthority
-        raise RelayError("cannot open relay X11 display")
-    try:
+    with _x11_display(x11, endpoint) as display:
         keycode = x11.XKeysymToKeycode(display, keysym)
         if not keycode:
             raise RelayError("cannot resolve relay X11 key")
@@ -371,13 +417,10 @@ def _x11_press_key(endpoint, window_id, keysym):
             raise RelayError("relay X11 key release failed")
         x11.XSync(display, 0)
         time.sleep(0.15)
-    finally:
-        x11.XCloseDisplay(display)
-        if endpoint.xauthority:
-            if prior_xauthority is None:
-                os.environ.pop("XAUTHORITY", None)
-            else:
-                os.environ["XAUTHORITY"] = prior_xauthority
+
+
+def is_ads_main_window(title):
+    return title.startswith("Advanced Design System ") and title.endswith("(Main)")
 
 
 def _trigger_x11_menu(endpoint, timeout):
@@ -399,11 +442,7 @@ def _trigger_x11_menu(endpoint, timeout):
             time.sleep(0.05)
         else:
             raise RelayError("ADS Get Started window did not close")
-    main_windows = _window_ids(
-        endpoint,
-        lambda title: title.startswith("Advanced Design System ")
-        and title.endswith("(Main)"),
-    )
+    main_windows = _window_ids(endpoint, is_ads_main_window)
     if len(main_windows) != 1:
         raise RelayError(
             "expected one ADS main X11 window, found {0}".format(
@@ -420,33 +459,48 @@ def _trigger_x11_menu(endpoint, timeout):
                 len(before)
             )
         )
-    _x11_click(endpoint, main_windows[0], endpoint.menu_x, endpoint.menu_y)
-    deadline = time.time() + timeout
-    popup = None
-    while time.time() < deadline:
-        candidates = set(
-            _window_ids(endpoint, lambda title: title == "ADS")
-        ) - before
-        if len(candidates) == 1:
-            popup = candidates.pop()
-            break
-        if len(candidates) > 1:
-            raise RelayError(
-                "expected one ADS Bridge menu popup, found {0}".format(
-                    len(candidates)
+    main = main_windows[0]
+    previous = _active_x11_window(endpoint)
+    switch_focus = previous is not None and previous != main
+    try:
+        if switch_focus:
+            _request_x11_activation(endpoint, main, previous)
+            deadline = time.monotonic() + timeout
+            while _active_x11_window(endpoint) != main:
+                if time.monotonic() >= deadline:
+                    raise RelayError("X11 window manager did not activate ADS Main")
+                time.sleep(0.05)
+        _x11_click(endpoint, main, endpoint.menu_x, endpoint.menu_y)
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            candidates = _window_ids(endpoint, lambda title: title == "ADS")
+            if len(candidates) == 1:
+                _x11_click(endpoint, candidates[0], None, None, direct_event=True)
+                return
+            if len(candidates) > 1:
+                raise RelayError(
+                    "expected one ADS Bridge menu popup, found {0}".format(
+                        len(candidates)
+                    )
                 )
-            )
-        time.sleep(0.05)
-    if popup is None:
+            time.sleep(0.05)
         raise RelayError("ADS Bridge menu popup did not appear")
-    _x11_click(endpoint, popup, None, None, direct_event=True)
+    finally:
+        if switch_focus and previous:
+            try:
+                if _active_x11_window(endpoint) == main:
+                    _request_x11_activation(endpoint, previous, main)
+            except (OSError, RelayError):
+                # A focus restoration failure must leave the job result intact.
+                pass
 
 
 class ResidentRelayTransport(object):
-    def __init__(self, endpoint, timeout, trigger=_trigger_x11_menu):
+    def __init__(self, endpoint, timeout, trigger=_trigger_x11_menu, trigger_name="x11"):
         self.endpoint = endpoint
         self.timeout = timeout
         self.trigger = trigger
+        self.trigger_name = trigger_name
 
     def send(self, command):
         endpoint = self.endpoint
@@ -481,4 +535,6 @@ class ResidentRelayTransport(object):
                     pass
         finally:
             os.unlink(temporary)
-        return RelayTransportResult(terminal_payload="x11-menu-file-queue-consumed")
+        return RelayTransportResult(
+            terminal_payload="{0}-menu-file-queue-consumed".format(self.trigger_name)
+        )

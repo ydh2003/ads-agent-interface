@@ -18,6 +18,24 @@ source "$profile"
 
 Use the `ADS_DESIGN` output to verify the workspace, cellview, build and value. Run a separate read after saving when persistence matters. Pick the expected dataset name from the generated netlist and solver configuration before using [the batch helper](batch.md). For the two-port schematic, `TopDesignName` in the netlist yields `TwoPort.ds` on ADS 2025.
 
+### Run without an X11 server
+
+On the qualified Linux ADS 2025 `610.shp` build, add `--headless` before
+the action to use the bundled Qt offscreen platform in a new Python process.
+This works on a saved workspace copy. The SDK checks for a nonempty
+`DISPLAY` at import, so the helper supplies an invalid display address in
+its own process and clears the X11 and Wayland session settings.
+
+```bash
+source "$profile"
+"$ADS_PYTHON" "$helpers/design.py" --headless --workspace "$workspace" \
+  --cellview "$cellview" read --instance Rseries --parameter R
+```
+
+The same flag works for `set` and `netlist`. Verify the build and
+`"in_gui": false` in the `ADS_DESIGN` result. Continue with [native batch](batch.md)
+for the generated netlist.
+
 [create_two_port.py](../scripts/create_two_port.py) builds an independent workspace with `fixture_lib:TwoPort:schematic` and a sweep that matches the plain-text fixture. Call it with the bundled Python and a new directory path. The design exposes parameter `R` on `Rseries`. In this fixture, the expected `S21` changes from `2/3` to `4/7` when changing 50 to 75 ohms.
 
 ## A user-selected GUI

@@ -25,14 +25,8 @@ pip 安装只提供较短的命令入口，不是发布或运行前提。
 
 ## 版本号
 
-版本号保存在：
-
-```text
-setup.cfg
-src/ads_bridge_lite/__init__.py
-```
-
-两处必须一致。
+版本号在 `src/ads_bridge_lite/__init__.py` 定义，打包元数据从该文件读取。
+更新提醒识别 `vX.Y.Z` 以及带 `aN`、`bN`、`rcN` 后缀的公开版本标签。
 
 建议阶段：
 
@@ -45,7 +39,7 @@ src/ads_bridge_lite/__init__.py
 ## 发布前检查
 
 1. `git status` 干净，或只包含本次计划修改。
-2. 版本号一致。
+2. `python3 -m ads_bridge_lite --version` 和候选标签使用同一版本号。
 3. 全部单元测试通过。
 4. CLI help 通过。
 5. 个人信息和绝对开发路径扫描无匹配。
@@ -66,6 +60,7 @@ git tag -a v<version> -m "ADS Bridge Lite v<version>"
 ```
 
 tag 是该版本源码和文档的冻结快照，不需要复制 `versions/v1` 目录。
+推送版本标签后，版本检查就能发现它。可在 GitHub Release 中记录修复项和验证范围。
 
 ## 修改已发布版本
 

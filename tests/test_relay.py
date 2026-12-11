@@ -3,7 +3,9 @@ import os
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
+from ads_bridge_lite.backends import relay
 from ads_bridge_lite.backends.gemx_ads2020 import build_load_command
 from ads_bridge_lite.backends.relay import RelayError, ResidentRelayTransport, inspect_relay
 from ads_bridge_lite.session import ProcfsAdsLocator, SessionError
@@ -76,3 +78,63 @@ class RelayTests(unittest.TestCase):
         direct = ProcfsAdsLocator(uid=1000, ads_user="fixture", proc_root=str(proc))
         with self.assertRaisesRegex(SessionError, "no -portmapper"):
             direct.locate()
+
+
+class RelayMenuTests(unittest.TestCase):
+    def setUp(self):
+        self.endpoint = SimpleNamespace(menu_x=375, menu_y=10)
+        self.x11 = mock.Mock()
+        self.x11.windows.side_effect = [[], [10], [], [20]]
+        patcher = mock.patch.multiple(
+            relay,
+            _window_ids=self.x11.windows,
+            _active_x11_window=self.x11.active,
+            _request_x11_activation=self.x11.activate,
+            _x11_click=self.x11.click,
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_activates_main_before_clicking_and_restores_schematic(self):
+        self.x11.active.side_effect = [30, 30, 10, 10]
+
+        relay._trigger_x11_menu(self.endpoint, 1)
+
+        calls = [call for call in self.x11.mock_calls if call[0] != "windows"]
+        self.assertEqual([
+            mock.call.active(self.endpoint),
+            mock.call.activate(self.endpoint, 10, 30),
+            mock.call.active(self.endpoint),
+            mock.call.active(self.endpoint),
+            mock.call.click(self.endpoint, 10, 375, 10),
+            mock.call.click(self.endpoint, 20, None, None, direct_event=True),
+            mock.call.active(self.endpoint),
+            mock.call.activate(self.endpoint, 30, 10),
+        ], calls)
+
+    def test_activation_timeout_leaves_the_pointer_alone(self):
+        self.x11.active.return_value = 30
+
+        with self.assertRaisesRegex(RelayError, "did not activate ADS Main"):
+            relay._trigger_x11_menu(self.endpoint, 0)
+
+        self.x11.activate.assert_called_once_with(self.endpoint, 10, 30)
+        self.x11.click.assert_not_called()
+
+    def test_preserves_focus_if_it_has_already_left_main(self):
+        self.x11.active.side_effect = [30, 10, 40]
+
+        relay._trigger_x11_menu(self.endpoint, 1)
+
+        self.x11.activate.assert_called_once_with(self.endpoint, 10, 30)
+
+    def test_uses_the_existing_clicks_on_a_display_without_ewmh(self):
+        self.x11.active.return_value = None
+
+        relay._trigger_x11_menu(self.endpoint, 1)
+
+        self.x11.activate.assert_not_called()
+        self.assertEqual([
+            mock.call(self.endpoint, 10, 375, 10),
+            mock.call(self.endpoint, 20, None, None, direct_event=True),
+        ], self.x11.click.call_args_list)

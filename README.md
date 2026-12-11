@@ -15,9 +15,9 @@ netlist or workspace you want to use.
 
 | Tested ADS release | Workflows available from this checkout |
 | --- | --- |
-| 2017.01 | Batch solve and export. [Read an existing schematic, edit parameters, generate a netlist and solve](skills/ads/references/ads2017-workspace.md) with the AEL Relay and native solver. |
+| 2017.01 | Batch solve and export. [Submit AEL with a schematic in front](skills/ads/references/ads2017-workspace.md#select-the-relay-trigger) using AT-SPI or the X11 fallback. [Read or edit an existing workspace](skills/ads/references/ads2017-workspace.md) with the Relay and native solver. |
 | 2020 Update 2 | Batch solve and export. [Submit AEL jobs to a running GUI](skills/ads/references/legacy-ael.md) on the qualified v1 GEMX build. The v1 live check covered reading the workspace. |
-| 2025 | Batch solve and export. [Read or edit schematics and generate netlists](skills/ads/references/python.md) with bundled Python. The same-GUI workflow uses a separately installed ADSmcp add-on and the supplied compatibility patch for build 610. |
+| 2025 | Batch solve and export. [Read or edit schematics and generate netlists](skills/ads/references/python.md) with bundled Python, including [headless editing](skills/ads/references/python.md#run-without-an-x11-server) on Linux build 610. The same-GUI workflow uses a separately installed ADSmcp add-on and the supplied compatibility patch for build 610. |
 
 See the [validation record](docs/ADS_AGENT_WORKFLOW_VALIDATION.md) for tested builds and workflows.
 
@@ -74,7 +74,8 @@ Other ADS releases and GEMX binaries are rejected rather than guessed. See
 
 ```text
 inspect                 Discover the existing ADS process without sending AEL
-install-relay           Prepare the X11 relay bootstrap for a selected ADS GUI
+check-update            Check public version tags
+install-relay           Prepare the AEL relay bootstrap for a selected ADS GUI
 run-job                 Execute one complete AEL job
 sim-snapshot            Record the current hpeesofsim baseline
 wait-simulation         Wait for one new simulator and fresh result evidence
@@ -122,6 +123,17 @@ does not add runtime capabilities, and it is not required for normal use.
 
 Windows, macOS, and Linux workstations may be used for authoring and local
 tests. Live GUI operations require a supported Linux ADS installation.
+
+## Version notifications
+
+`inspect` and `run-job` check the public GitHub version tags. A newer version
+produces an `ADS_BRIDGE_UPDATE_AVAILABLE=` notice on stderr. A successful
+lookup is cached for a day and an unavailable lookup is retried after ten
+minutes. When the API is rate limited, the check uses GitHub's public feed
+of recent tags. These checks leave the installed version and ADS results intact.
+Use `ADS_BRIDGE_LITE_UPDATE_CHECK=0` to skip automatic checks on an offline
+host. Check manually with `python3 -m ads_bridge_lite check-update`, or add
+`--json` for an agent. See the [troubleshooting and issue workflow](skills/ads/references/troubleshooting.md).
 
 ## Direct GEMX quick start
 

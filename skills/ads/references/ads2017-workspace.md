@@ -6,12 +6,17 @@ PDK setup, and model dependencies. A copied `lib.defs` can still point to an
 original writable library. Resolve the target library location before editing.
 Open the copy in the intended GUI and finish any product and library prompts.
 
+For an existing text netlist, use [native batch](batch.md) to solve and export
+without X11. Submission into an open ADS 2017 GUI uses the Relay's menu.
+The ADS 2017.01 startup macro did not run with the display unset or with Qt
+offscreen. For standalone schematic editing without an X11 server, see the
+[qualified ADS 2025 SDK workflow](python.md#run-without-an-x11-server).
+
 ## Bind the open GUI
 
 Run the bridge on the ADS host as the same Linux user who owns the GUI. The
-host needs Python 3.6+, `xwininfo`, `xprop`, `libX11.so.6` and `libXtst.so.6`.
-Use an unlocked X11 desktop. Relay submission briefly uses the mouse and
-window focus in that desktop.
+host needs Python 3.6+ and the system utilities for the selected
+[trigger](#select-the-relay-trigger).
 
 ```bash
 export PYTHONPATH="$checkout/src"
@@ -31,8 +36,6 @@ python3 -m ads_bridge_lite --ads-pid "$pid" inspect --transport relay --runtime-
 ```
 
 Require `RELAY_READY=true` and check `ADS_CWD` against the intended workspace.
-If the installation uses different X11 settings or menu placement, the
-installer accepts `--display`, `--xauthority`, `--menu-x`, and `--menu-y`.
 
 If a build only creates the menu during startup, use the checkout's
 `examples/relay_menu_hook.ael` in a dedicated GUI's ADS startup menu setup.
@@ -41,6 +44,30 @@ With the product selection dialog still open, run `install-relay` against the
 new ADS PID, then link that path to the reported `RELAY_BOOTSTRAP` file.
 Complete product selection and check the relay. This is the startup sequence
 used for the ADS 2017 qualification.
+
+## Select the relay trigger
+
+`--relay-trigger auto` is the default. It looks for the exact ADS PID on the
+desktop's AT-SPI accessibility bus before choosing the X11 trigger. Set
+`--relay-trigger atspi` on `run-job` or `legacy_design.py` to require D-Bus
+submission and keep the schematic window in front. The successful receipt
+includes `TERMINAL_PAYLOAD='atspi-menu-file-queue-consumed'`.
+
+AT-SPI uses the system `gdbus` command. When launching the ADS GUI, set
+`QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1` in its environment and make the desktop
+AT-SPI service available. For an already-running GUI on the tested Qt 5.6.2
+build, the process registered when the session first started the accessibility
+service with `ScreenReaderEnabled` set. The CLI looks up the target's desktop
+bus from its process environment. If needed, supply `AT_SPI_BUS_ADDRESS`
+from the same desktop session. [Validation record](../../../docs/ADS_AGENT_WORKFLOW_VALIDATION.md#submit-while-a-schematic-window-is-active)
+
+For `--relay-trigger x11`, use an unlocked desktop with `xwininfo`, `xprop`,
+`libX11.so.6`, and `libXtst.so.6`. On an EWMH-compatible window manager the
+relay temporarily activates Main to click its menu, then asks the window
+manager to restore the previous active window if Main still has focus.
+If your window manager lacks EWMH activation, bring Main to the front if
+the popup fails to open. The installer accepts `--display`, `--xauthority`,
+`--menu-x`, and `--menu-y` for different X11 settings or menu placement.
 
 ## Read, edit, extract, and solve
 
@@ -84,6 +111,6 @@ contract described in the checkout's `docs/JOB_CONTRACT.md`.
 
 ```bash
 python3 -m ads_bridge_lite --ads-pid "$pid" run-job --transport relay \
-  --runtime-dir "$runtime" --workspace "$workspace" --job "$job" \
+  --relay-trigger atspi --runtime-dir "$runtime" --workspace "$workspace" --job "$job" \
   --job-sha256 "$sha256" --nonce "$nonce"
 ```

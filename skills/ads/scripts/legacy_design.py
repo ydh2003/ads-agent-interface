@@ -91,12 +91,21 @@ def execute(args):
     command = [
         sys.executable, "-m", "ads_bridge_lite", "--ads-pid", str(args.ads_pid),
         "run-job", "--transport", "relay", "--runtime-dir", str(runtime),
+        "--relay-trigger", args.relay_trigger,
         "--workspace", str(workspace), "--require-install", str(install),
         "--job", str(job), "--job-sha256", file_sha256(job), "--nonce", nonce,
         "--result-timeout", str(args.result_timeout),
     ]
-    with (evidence / "bridge.stdout").open("xb") as output, (evidence / "bridge.stderr").open("xb") as errors:
+    error_log = evidence / "bridge.stderr"
+    with (evidence / "bridge.stdout").open("xb") as output, error_log.open("xb") as errors:
         completed = subprocess.run(command, stdout=output, stderr=errors)
+    try:
+        with error_log.open(encoding="utf-8", errors="replace") as errors:
+            for line in errors:
+                if line.startswith("ADS_BRIDGE_UPDATE_AVAILABLE="):
+                    sys.stderr.write(line)
+    except OSError:
+        pass
     if completed.returncode:
         raise RuntimeError("ADS job exited with {}; inspect {} before retrying".format(
             completed.returncode, evidence,
@@ -118,6 +127,7 @@ def main():
     install = os.environ.get("HPEESOF_DIR")
     parser.add_argument("--install", type=Path, required=not install, default=install)
     parser.add_argument("--result-timeout", type=float, default=60)
+    parser.add_argument("--relay-trigger", choices=("auto", "atspi", "x11"), default="auto")
     parser.add_argument("--netlist", default="circuit.net")
     parser.add_argument("--dataset", help="also solve and export this expected new .ds file")
     actions = parser.add_subparsers(dest="action")

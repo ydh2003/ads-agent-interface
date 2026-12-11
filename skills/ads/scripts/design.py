@@ -93,6 +93,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", required=True)
     parser.add_argument("--cellview", required=True)
+    parser.add_argument("--headless", action="store_true",
+                        help="run a standalone Linux SDK process with Qt offscreen (ADS 2025 build 610)")
     commands = parser.add_subparsers(dest="action")
     read = commands.add_parser("read")
     edit = commands.add_parser("set")
@@ -106,6 +108,16 @@ def main():
     args = parser.parse_args()
     if args.action is None:
         parser.error("choose read, set, or netlist")
+    if args.headless:
+        if sys.platform != "linux":
+            parser.error("--headless is qualified for the Linux ADS SDK")
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        os.environ["QT_QPA_OFFSCREEN_NO_GLX"] = "1"
+        # Build 610 checks that DISPLAY is set before loading the SDK.
+        os.environ["DISPLAY"] = "invalid-no-x-server"
+        os.environ.pop("XAUTHORITY", None)
+        os.environ.pop("WAYLAND_DISPLAY", None)
+    del args.headless
     try:
         result = execute(**vars(args))
     except (ImportError, KeyError, OSError, RuntimeError, ValueError) as error:
