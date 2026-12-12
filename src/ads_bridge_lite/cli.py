@@ -1,7 +1,4 @@
-"""Command-line interface for the short-lived ADS Bridge Lite."""
-
-from __future__ import print_function
-
+"""Short-lived bridge CLI. Native solving and SDK editing live in skills/ads."""
 import argparse
 import getpass
 import json
@@ -9,10 +6,9 @@ import math
 import os
 import sys
 import time
-
 try:
     import pwd
-except ImportError:  # pragma: no cover - local Windows inspection only
+except ImportError:
     pwd = None
 
 from . import __version__, updates
@@ -22,377 +18,245 @@ from .backends.relay import ResidentRelayTransport, inspect_relay
 from .job import execute_job
 from .relay_install import check_x11_runtime, provision_relay, wait_for_relay
 from .session import ProcfsAdsLocator, read_process_environment
-from .simulation import (
-    DEFAULT_DSDUMP,
-    ProcfsSimulatorLocator,
-    SimulatorIdentity,
-    baseline_keys,
-    dump_dataset,
-    parse_identity_token,
-    wait_for_simulation,
-    wait_for_simulator_exit,
-)
+from .simulation import (DEFAULT_DSDUMP, ProcfsSimulatorLocator, SimulatorIdentity, baseline_keys,
+                         dump_dataset, log_cursor, parse_identity_token, wait_for_simulation, wait_for_simulator_exit)
 
 
-LOADER_READY_ENV = "ADS_BRIDGE_LITE_LOADER_READY"
-
-
-def _default_user():
-    if pwd is None:
-        return getpass.getuser()
-    return pwd.getpwuid(os.getuid()).pw_name
+def _seconds(value):
+    seconds = float(value)
+    if not math.isfinite(seconds) or seconds < 0:
+        raise argparse.ArgumentTypeError('expected a finite nonnegative duration')
+    return seconds
 
 
 def _runtime_dir(args):
     if args.runtime_dir:
         return os.path.realpath(args.runtime_dir)
-    if pwd is None:
-        raise RuntimeError("--runtime-dir is required outside Linux")
-    return os.path.join(pwd.getpwnam(args.ads_user).pw_dir, "ads-bridge-lite-runtime")
-
-
-def _nonnegative_seconds(value):
-    seconds = float(value)
-    if not math.isfinite(seconds) or seconds < 0:
-        raise argparse.ArgumentTypeError("expected a finite nonnegative duration")
-    return seconds
+    return os.path.join(pwd.getpwnam(args.ads_user).pw_dir,'ads-bridge-lite-runtime')
 
 
 def _locator(args):
-    return ProcfsAdsLocator(
-        ads_user=args.ads_user, proc_root=args.proc_root, target_pid=args.ads_pid,
-        require_portmapper=args.transport == "direct",
-    )
-
-
-def _relay_manifest(args):
-    return os.path.join(_runtime_dir(args), "relay.json")
-
-
-def _print_relay(inspection):
-    print("RELAY_READY={0}".format(str(inspection.ready).lower()))
-    print("RELAY_REASON={0}".format(inspection.reason))
+    return ProcfsAdsLocator(ads_user=args.ads_user,proc_root=args.proc_root,target_pid=args.ads_pid,
+                            require_portmapper=args.transport=='direct')
 
 
 def _print_identity(identity):
-    print("ADS_INSTANCE_COUNT=1")
+    print('ADS_INSTANCE_COUNT=1')
     for line in identity.summary_lines():
         print(line)
-    print(
-        "LIBGEMX_SUPPORTED={0}".format(
-            "true"
-            if identity.portmapper is not None
-            and identity.library_sha256 == SUPPORTED_LIBRARY_SHA256
-            else "false"
-        )
-    )
+    print('LIBGEMX_SUPPORTED='+str(identity.library_sha256==SUPPORTED_LIBRARY_SHA256).lower())
 
 
-def _ensure_loader_environment(identity):
-    loader_path = os.pathsep.join(identity.loader_components)
-    if (
-        os.environ.get(LOADER_READY_ENV) == identity.loader_sha256
-        and os.environ.get("LD_LIBRARY_PATH") == loader_path
-    ):
-        return
-    environment = os.environ.copy()
-    environment["LD_LIBRARY_PATH"] = loader_path
-    environment[LOADER_READY_ENV] = identity.loader_sha256
-    argv = [sys.executable, "-m", "ads_bridge_lite"] + sys.argv[1:]
-    os.execvpe(sys.executable, argv, environment)
+def _print_relay(info):
+    print('RELAY_READY='+str(info.ready).lower())
+    print('RELAY_REASON='+info.reason)
 
 
 def command_inspect(args):
-    identity = _locator(args).locate()
+    identity=_locator(args).locate()
     _print_identity(identity)
-    if args.transport == "relay":
-        inspection = inspect_relay(_relay_manifest(args), identity)
-        _print_relay(inspection)
+    if args.transport=='relay':
+        _print_relay(inspect_relay(os.path.join(_runtime_dir(args),'relay.json'),identity))
     return 0
 
 
 def command_install_relay(args):
-    locator = _locator(args)
-    identity = locator.locate()
-    files = provision_relay(
-        identity, args.proc_root, _runtime_dir(args), _relay_manifest(args),
-        display=args.display, xauthority=args.xauthority,
-        menu_x=args.menu_x, menu_y=args.menu_y,
-    )
+    locator=_locator(args)
+    identity=locator.locate()
+    root=_runtime_dir(args)
+    files=provision_relay(identity,args.proc_root,root,os.path.join(root,'relay.json'),
+                          display=args.display,xauthority=args.xauthority,menu_x=args.menu_x,menu_y=args.menu_y)
     _print_identity(identity)
-    print("RELAY_BOOTSTRAP={0}".format(files["bootstrap_path"]))
-    print('RELAY_ADS_ACTION_1=load("{0}", "CmdOp");'.format(
-        files["bootstrap_path"].replace("\\", "\\\\").replace('"', '\\"')
-    ))
-    print("RELAY_ADS_ACTION_2=adsbr_relay_install_menu();")
-    sys.stdout.flush()
+    print('RELAY_BOOTSTRAP='+files['bootstrap_path'])
+    print('RELAY_ADS_ACTION_1=load({}, "CmdOp");'.format(json.dumps(files['bootstrap_path'],ensure_ascii=False)))
+    print('RELAY_ADS_ACTION_2=adsbr_relay_install_menu();',flush=True)
     if args.wait_seconds:
-        _print_relay(wait_for_relay(locator, identity, files["manifest_path"], args.wait_seconds))
+        _print_relay(wait_for_relay(locator,identity,files['manifest_path'],args.wait_seconds))
     return 0
 
 
-def _relay_transport(endpoint, args):
-    if args.relay_trigger != "x11":
+def _relay_transport(endpoint,args):
+    if args.relay_trigger!='x11':
         try:
-            trigger = prepare_atspi_trigger(
-                endpoint.ads_pid, read_process_environment(args.proc_root, endpoint.ads_pid),
-                args.relay_timeout,
-            )
+            trigger=prepare_atspi_trigger(endpoint.ads_pid,read_process_environment(args.proc_root,endpoint.ads_pid),args.relay_timeout)
         except AtspiUnavailable:
-            if args.relay_trigger == "atspi":
+            if args.relay_trigger=='atspi':
                 raise
         else:
-            return ResidentRelayTransport(endpoint, args.relay_timeout, trigger, trigger_name="atspi")
+            return ResidentRelayTransport(endpoint,args.relay_timeout,trigger,trigger_name='atspi')
     check_x11_runtime()
-    return ResidentRelayTransport(endpoint, args.relay_timeout)
+    return ResidentRelayTransport(endpoint,args.relay_timeout)
+
+
+def _ensure_loader_environment(identity):
+    path=os.pathsep.join(identity.loader_components)
+    key='ADS_BRIDGE_LITE_LOADER_READY'
+    if os.environ.get(key)==identity.loader_sha256 and os.environ.get('LD_LIBRARY_PATH')==path:
+        return
+    env=dict(os.environ,LD_LIBRARY_PATH=path)
+    env[key]=identity.loader_sha256
+    os.execvpe(sys.executable,[sys.executable,'-m','ads_bridge_lite']+sys.argv[1:],env)
 
 
 def command_run_job(args):
-    locator = _locator(args)
-    identity = locator.locate()
-    if args.workspace and identity.cwd != os.path.realpath(args.workspace):
-        raise RuntimeError("selected ADS is not in the requested workspace")
+    locator=_locator(args)
+    identity=locator.locate()
+    if args.workspace and identity.cwd!=os.path.realpath(args.workspace):
+        raise RuntimeError('unexpected workspace')
     if args.require_install:
-        executable = os.path.realpath(os.path.join(args.proc_root, str(identity.pid), "exe"))
-        installation = os.path.realpath(args.require_install)
-        if os.path.commonpath((installation, executable)) != installation:
-            raise RuntimeError("selected ADS process is outside the requested installation")
-    runtime_dir = _runtime_dir(args)
-    result_file = os.path.join(runtime_dir, "result.txt")
-    if args.transport == "relay":
-        inspection = inspect_relay(_relay_manifest(args), identity)
-        if not inspection.ready:
-            raise RuntimeError("relay is not ready: {}".format(inspection.reason))
-
-        def transport_factory(current):
-            ready = inspect_relay(_relay_manifest(args), current)
-            if not ready.ready:
-                raise RuntimeError("relay is not ready: {}".format(ready.reason))
-            return _relay_transport(ready.endpoint, args)
+        install=os.path.realpath(args.require_install)
+        if not identity.executable or os.path.commonpath((install,identity.executable))!=install:
+            raise RuntimeError('selected ADS process is outside the requested installation')
+    root=_runtime_dir(args)
+    if args.transport=='relay':
+        def factory(current):
+            info=inspect_relay(os.path.join(root,'relay.json'),current)
+            if not info.ready:
+                raise RuntimeError('relay not ready: '+info.reason)
+            return _relay_transport(info.endpoint,args)
     else:
-        if identity.library_sha256 != SUPPORTED_LIBRARY_SHA256:
-            raise RuntimeError("current ADS GEMX library hash is not qualified for v1 CLI")
+        if identity.library_sha256!=SUPPORTED_LIBRARY_SHA256:
+            raise RuntimeError('GEMX library hash is not qualified')
         _ensure_loader_environment(identity)
-        transport_factory = Ads2020GemxTransport
-
+        factory=Ads2020GemxTransport
     _print_identity(identity)
-    actual_sha256, command, transport, result = execute_job(
-        identity=identity,
-        locator=locator,
-        job_path=args.job,
-        job_sha256=args.job_sha256,
-        runtime_dir=runtime_dir,
-        result_file=result_file,
-        nonce=args.nonce,
-        result_timeout=args.result_timeout,
-        expected_marker=args.expected_marker,
-        transport_factory=transport_factory,
-    )
-    print("JOB_SHA256={0}".format(actual_sha256))
-    print("TRANSPORT_COMMAND={0!r}".format(command))
-    if args.transport == "direct":
-        print("AEMX_SEND_RESULT={0}".format(transport.send_result))
-        print("TERMINAL_TYPE={0}".format(transport.terminal_type))
+    digest,command,transport,result=execute_job(identity,locator,args.job,args.job_sha256,root,
+        os.path.join(root,'result.txt'),args.nonce,args.result_timeout,args.expected_marker,factory)
+    print('JOB_SHA256='+digest)
+    print('TRANSPORT_COMMAND='+repr(command))
+    if args.transport=='direct':
+        print('AEMX_SEND_RESULT={}'.format(transport.send_result))
+        print('TERMINAL_TYPE={}'.format(transport.terminal_type))
     else:
-        print("RELAY_WAIT_MODE={0}".format(transport.wait_mode))
-    print("TERMINAL_PAYLOAD={0!r}".format(transport.terminal_payload))
-    print("ADS_PID_UNCHANGED=true")
-    print("RESULT_FILE_CURRENT=true")
-    print("RESULT_NONCE_MATCH=true")
-    print("RAW_RESULT_BEGIN")
+        print('RELAY_WAIT_MODE='+transport.wait_mode)
+    print('TERMINAL_PAYLOAD='+repr(transport.terminal_payload))
+    print('ADS_PID_UNCHANGED=true\nRESULT_FILE_CURRENT=true\nRESULT_NONCE_MATCH=true')
+    print('RAW_RESULT_BEGIN')
     sys.stdout.write(result.raw)
-    if result.raw and not result.raw.endswith("\n"):
-        sys.stdout.write("\n")
-    print("RAW_RESULT_END")
-    print("JOB_STATUS={0}".format(result.status))
+    if not result.raw.endswith('\n'):
+        print()
+    print('RAW_RESULT_END')
+    print('JOB_STATUS='+result.status)
     return 0 if result.ok else 10
 
 
-def _simulator_locator(args):
-    return ProcfsSimulatorLocator(
-        ads_user=args.ads_user, proc_root=args.proc_root
-    )
-
-
-def command_sim_snapshot(args):
-    captured_at = time.time()
-    snapshot = _simulator_locator(args).snapshot()
-    print("SIM_SNAPSHOT_EPOCH={0:.6f}".format(captured_at))
-    print("SIM_BASELINE_COUNT={0}".format(len(snapshot)))
-    for identity in sorted(snapshot.values(), key=lambda item: item.pid):
-        print("SIM_BASELINE={0}".format(identity.token))
-        print("SIM_{0}_CWD={1}".format(identity.pid, identity.cwd))
-        print(
-            "SIM_{0}_CMDLINE={1}".format(
-                identity.pid, " ".join(identity.cmdline)
-            )
-        )
-    return 0
-
-
-def command_wait_simulation(args):
-    evidence = wait_for_simulation(
-        locator=_simulator_locator(args),
-        baseline=baseline_keys(args.baseline),
-        dataset=args.dataset,
-        started_after=args.started_after,
-        timeout_seconds=args.timeout,
-        log_path=args.log,
-        required_log_markers=args.require_log_marker,
-        poll_interval=args.poll_interval,
-        settle_seconds=args.settle_seconds,
-    )
-    print("SIMULATION_COMPLETION_EVIDENCE=PASS")
-    print("SIM_PID={0}".format(evidence.simulator.pid))
-    print("SIM_START_TICKS={0}".format(evidence.simulator.start_ticks))
-    print("SIM_CWD={0}".format(evidence.simulator.cwd))
-    print("DATASET={0}".format(evidence.dataset))
-    print("DATASET_SIZE={0}".format(evidence.dataset_size))
-    print("DATASET_SHA256={0}".format(evidence.dataset_sha256))
-    if evidence.log_path:
-        print("SIM_LOG={0}".format(evidence.log_path))
-    for marker in evidence.required_log_markers:
-        print("SIM_LOG_MARKER_FOUND={0}".format(marker))
-    return 0
-
-
-def command_dump_dataset(args):
-    result = dump_dataset(
-        dataset=args.dataset,
-        executable=args.dsdump,
-        timeout_seconds=args.timeout,
-    )
-    print("DSDUMP_COMMAND={0!r}".format(result.command))
-    print("DSDUMP_EXIT={0}".format(result.returncode))
-    print("DSDUMP_STDOUT_BEGIN")
-    sys.stdout.write(result.stdout)
-    if result.stdout and not result.stdout.endswith("\n"):
-        sys.stdout.write("\n")
-    print("DSDUMP_STDOUT_END")
-    if result.stderr:
-        print("DSDUMP_STDERR_BEGIN")
-        sys.stdout.write(result.stderr)
-        if not result.stderr.endswith("\n"):
-            sys.stdout.write("\n")
-        print("DSDUMP_STDERR_END")
-    return 0
-
-
-def command_wait_simulator_exit(args):
-    pid, start_ticks = parse_identity_token(args.simulator)
-    identity = SimulatorIdentity(pid, start_ticks, "", ())
-    wait_for_simulator_exit(
-        _simulator_locator(args),
-        identity,
-        timeout_seconds=args.timeout,
-        poll_interval=args.poll_interval,
-    )
-    print("EXACT_SIMULATOR_EXITED=true")
-    print("SIM_PID={0}".format(pid))
-    print("SIM_START_TICKS={0}".format(start_ticks))
+def simulation_command(args):
+    if args.command=='dump-dataset':
+        result=dump_dataset(args.dataset,args.dsdump,args.timeout)
+        print('DSDUMP_COMMAND='+repr(result.command))
+        print('DSDUMP_EXIT=0\nDSDUMP_STDOUT_BEGIN')
+        print(result.stdout.rstrip('\n'))
+        print('DSDUMP_STDOUT_END')
+        if result.stderr:
+            print('DSDUMP_STDERR_BEGIN\n'+result.stderr.rstrip('\n')+'\nDSDUMP_STDERR_END')
+        return 0
+    loc=ProcfsSimulatorLocator(ads_user=args.ads_user,proc_root=args.proc_root)
+    if args.command=='sim-snapshot':
+        started=time.time()
+        snapshot=loc.snapshot()
+        print('SIM_SNAPSHOT_EPOCH={:.6f}'.format(started))
+        print('SIM_BASELINE_COUNT={}'.format(len(snapshot)))
+        if args.log:
+            print('SIM_LOG_CURSOR='+log_cursor(args.log))
+        for item in sorted(snapshot.values(),key=lambda i:i.pid):
+            print('SIM_BASELINE='+item.token)
+            print('SIM_{}_CWD={}'.format(item.pid,item.cwd))
+            print('SIM_{}_CMDLINE={}'.format(item.pid,' '.join(item.cmdline)))
+        return 0
+    if args.command=='wait-simulator-exit':
+        pid,ticks=parse_identity_token(args.simulator)
+        wait_for_simulator_exit(loc,SimulatorIdentity(pid,ticks,'',()),args.timeout,args.poll_interval)
+        print('EXACT_SIMULATOR_EXITED=true')
+    else:
+        evidence=wait_for_simulation(loc,baseline_keys(args.baseline),args.dataset,args.started_after,args.timeout,
+            args.log,args.require_log_marker,args.poll_interval,args.settle_seconds,args.sim_cwd,args.log_cursor)
+        pid,ticks=evidence.simulator.key()
+        print('SIMULATION_COMPLETION_EVIDENCE=OBSERVED')
+        print('SIM_CWD='+evidence.simulator.cwd)
+        print('DATASET='+evidence.dataset)
+        print('DATASET_SIZE={}'.format(evidence.dataset_size))
+        print('DATASET_SHA256='+evidence.dataset_sha256)
+        print('SIM_LOG='+evidence.log_path)
+        for marker in evidence.required_log_markers:
+            print('SIM_LOG_MARKER_FOUND='+marker)
+    print('SIM_PID={}'.format(pid))
+    print('SIM_START_TICKS={}'.format(ticks))
     return 0
 
 
 def command_check_update(args):
-    report = updates.check_update(refresh=True)
-    if args.json:
-        print(json.dumps(report, sort_keys=True))
-    else:
-        messages = {
-            "update-available": "Installed {current_version}. New version {latest_tag} at {version_url}",
-            "up-to-date": "Installed {current_version}. Latest published tag is {latest_tag}.",
-            "no-version-tags": "Installed {current_version}. No version tags have been published.",
-            "unavailable": "Installed {current_version}. Could not check GitHub for version tags.",
-        }
-        print(messages[report["status"]].format(**report))
-    return 2 if report["status"] == "unavailable" else 0
+    report=updates.check_update(refresh=True)
+    print(json.dumps(report,sort_keys=True) if args.json else '{}: {}'.format(report['status'],report.get('version_url') or report.get('releases_url')))
+    return 2 if report['status']=='unavailable' else 0
 
 
 def build_parser():
-    parser = argparse.ArgumentParser(prog="ads-bridge-lite")
-    parser.set_defaults(handler=None)
-    parser.add_argument("--version", action="version", version="%(prog)s " + __version__)
-    parser.add_argument("--ads-user", default=_default_user())
-    parser.add_argument("--proc-root", default="/proc")
-    parser.add_argument("--ads-pid", type=int)
-    subparsers = parser.add_subparsers(dest="command")
-
-    update_parser = subparsers.add_parser("check-update", help="check published version tags")
-    update_parser.add_argument("--json", action="store_true", help="emit one JSON report")
-    update_parser.set_defaults(handler=command_check_update)
-
-    inspect_parser = subparsers.add_parser("inspect")
-    inspect_parser.add_argument("--transport", choices=("direct", "relay"), default="direct")
-    inspect_parser.add_argument("--runtime-dir")
-    inspect_parser.set_defaults(handler=command_inspect)
-
-    install_parser = subparsers.add_parser("install-relay")
-    install_parser.add_argument("--runtime-dir", required=True)
-    install_parser.add_argument("--display")
-    install_parser.add_argument("--xauthority")
-    install_parser.add_argument("--menu-x", type=int, default=375)
-    install_parser.add_argument("--menu-y", type=int, default=10)
-    install_parser.add_argument("--wait-seconds", type=_nonnegative_seconds, default=0)
-    install_parser.set_defaults(handler=command_install_relay, transport="relay")
-
-    run_parser = subparsers.add_parser("run-job")
-    run_parser.add_argument("--runtime-dir")
-    run_parser.add_argument("--job", required=True)
-    run_parser.add_argument("--job-sha256", required=True)
-    run_parser.add_argument("--nonce", required=True)
-    run_parser.add_argument("--result-timeout", type=float, default=5.0)
-    run_parser.add_argument("--expected-marker")
-    run_parser.add_argument("--workspace", help="require ADS's current workspace path")
-    run_parser.add_argument("--require-install", help="require the ADS executable to belong to this installation")
-    run_parser.add_argument("--transport", choices=("direct", "relay"), default="direct")
-    run_parser.add_argument(
-        "--relay-trigger", choices=("auto", "atspi", "x11"), default="auto",
-        help="select the relay menu trigger (auto tries AT-SPI before X11)",
-    )
-    run_parser.add_argument("--relay-timeout", type=_nonnegative_seconds, default=10.0)
-    run_parser.set_defaults(handler=command_run_job)
-
-    snapshot_parser = subparsers.add_parser("sim-snapshot")
-    snapshot_parser.set_defaults(handler=command_sim_snapshot)
-
-    wait_parser = subparsers.add_parser("wait-simulation")
-    wait_parser.add_argument("--baseline", action="append", default=[])
-    wait_parser.add_argument("--dataset", required=True)
-    wait_parser.add_argument("--started-after", type=float, required=True)
-    wait_parser.add_argument("--log")
-    wait_parser.add_argument(
-        "--require-log-marker", action="append", default=[]
-    )
-    wait_parser.add_argument("--timeout", type=float, default=60.0)
-    wait_parser.add_argument("--poll-interval", type=float, default=0.1)
-    wait_parser.add_argument("--settle-seconds", type=float, default=0.5)
-    wait_parser.set_defaults(handler=command_wait_simulation)
-
-    dump_parser = subparsers.add_parser("dump-dataset")
-    dump_parser.add_argument("--dataset", required=True)
-    dump_parser.add_argument("--dsdump", default=DEFAULT_DSDUMP)
-    dump_parser.add_argument("--timeout", type=float, default=30.0)
-    dump_parser.set_defaults(handler=command_dump_dataset)
-
-    exit_parser = subparsers.add_parser("wait-simulator-exit")
-    exit_parser.add_argument("--simulator", required=True)
-    exit_parser.add_argument("--timeout", type=float, default=10.0)
-    exit_parser.add_argument("--poll-interval", type=float, default=0.1)
-    exit_parser.set_defaults(handler=command_wait_simulator_exit)
-    return parser
+    p=argparse.ArgumentParser(prog='ads-bridge-lite')
+    p.add_argument('--version',action='version',version='%(prog)s '+__version__)
+    p.add_argument('--ads-user',default=pwd.getpwuid(os.getuid()).pw_name if pwd else getpass.getuser())
+    p.add_argument('--proc-root',default='/proc')
+    p.add_argument('--ads-pid',type=int)
+    sub=p.add_subparsers(dest='command')
+    update=sub.add_parser('check-update')
+    update.add_argument('--json',action='store_true')
+    update.set_defaults(handler=command_check_update)
+    inspect=sub.add_parser('inspect')
+    inspect.set_defaults(handler=command_inspect)
+    install=sub.add_parser('install-relay')
+    install.add_argument('--runtime-dir',required=True)
+    install.add_argument('--display')
+    install.add_argument('--xauthority')
+    install.add_argument('--menu-x',type=int,default=375)
+    install.add_argument('--menu-y',type=int,default=10)
+    install.add_argument('--wait-seconds',type=_seconds,default=0)
+    install.set_defaults(handler=command_install_relay,transport='relay')
+    run=sub.add_parser('run-job')
+    for cmd in (inspect,run):
+        cmd.add_argument('--runtime-dir')
+        cmd.add_argument('--transport',choices=['direct','relay'],default='direct')
+    for name in ('job','job-sha256','nonce'):
+        run.add_argument('--'+name,required=True)
+    run.add_argument('--result-timeout',type=_seconds,default=5)
+    run.add_argument('--expected-marker')
+    run.add_argument('--workspace')
+    run.add_argument('--require-install')
+    run.add_argument('--relay-trigger',choices=['auto','atspi','x11'],default='auto')
+    run.add_argument('--relay-timeout',type=_seconds,default=10)
+    run.set_defaults(handler=command_run_job)
+    snapshot=sub.add_parser('sim-snapshot')
+    snapshot.add_argument('--log')
+    wait=sub.add_parser('wait-simulation')
+    wait.add_argument('--baseline',action='append',default=[])
+    wait.add_argument('--started-after',type=float,required=True)
+    for name in ('log','log-cursor','sim-cwd'):
+        wait.add_argument('--'+name,required=True)
+    wait.add_argument('--require-log-marker',action='append',required=True)
+    wait.add_argument('--settle-seconds',type=_seconds,default=0.5)
+    dump=sub.add_parser('dump-dataset')
+    dump.add_argument('--dsdump',default=DEFAULT_DSDUMP)
+    release=sub.add_parser('wait-simulator-exit')
+    release.add_argument('--simulator',required=True)
+    for cmd in (snapshot,wait,dump,release):
+        cmd.set_defaults(handler=simulation_command)
+    for cmd in (wait,dump):
+        cmd.add_argument('--dataset',required=True)
+    for cmd,default in ((wait,60),(dump,30),(release,10)):
+        cmd.add_argument('--timeout',type=_seconds,default=default)
+    for cmd in (wait,release):
+        cmd.add_argument('--poll-interval',type=_seconds,default=0.1)
+    return p
 
 
 def main(argv=None):
-    parser = build_parser()
-    args = parser.parse_args(argv)
-    if args.handler is None:
-        parser.print_help()
-        raise SystemExit(2)
+    parser=build_parser()
+    args=parser.parse_args(argv)
+    if not args.command:
+        parser.error('choose a command')
     try:
-        code = args.handler(args)
+        code=args.handler(args)
     except Exception as exc:
-        sys.stderr.write("BRIDGE_ERROR={0}\n".format(exc))
-        code = 2
-    if args.command in ("inspect", "run-job"):
+        print('BRIDGE_ERROR={}'.format(exc),file=sys.stderr)
+        code=2
+    if args.command in ('inspect','run-job') and os.environ.get(updates.UPDATE_CHECK_ENV)=='1':
         updates.notify_on_use()
     raise SystemExit(code)

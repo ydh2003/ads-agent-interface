@@ -1,13 +1,10 @@
-"""Discover and freeze one already-running ADS process through procfs."""
-
-from __future__ import print_function
-
+"""Bind a Linux process identity. Only direct transport requires the qualified GEMX ABI."""
 import hashlib
 import os
-
+from pathlib import Path
 try:
     import pwd
-except ImportError:  # pragma: no cover - local Windows test environment
+except ImportError:
     pwd = None
 
 
@@ -27,269 +24,150 @@ class SessionChanged(SessionError):
     pass
 
 
-def _read_bytes(path):
-    with open(path, "rb") as stream:
-        return stream.read()
-
-
-def _read_text(path):
-    return _read_bytes(path).decode("utf-8", "replace")
-
-
 def sha256_file(path):
     digest = hashlib.sha256()
-    with open(path, "rb") as stream:
-        while True:
-            block = stream.read(1024 * 1024)
-            if not block:
-                break
+    with open(path, 'rb') as stream:
+        for block in iter(lambda: stream.read(1048576), b''):
             digest.update(block)
     return digest.hexdigest()
 
 
 def _status_uid(text):
     for line in text.splitlines():
-        if line.startswith("Uid:"):
-            fields = line.split()
-            if len(fields) >= 2:
-                return int(fields[1])
-    raise SessionError("process status has no Uid field")
+        if line.startswith('Uid:'):
+            return int(line.split()[1])
+    raise SessionError('no process UID')
 
 
 def _start_ticks(text):
     try:
-        return int(text.rsplit(")", 1)[1].strip().split()[19])
-    except (IndexError, ValueError):
-        raise SessionError("unable to parse process start ticks")
+        return int(text.rsplit(')', 1)[1].split()[19])
+    except (IndexError,ValueError):
+        raise SessionError('unable to parse process start ticks')
 
 
-def _cmdline(path):
-    return tuple(
-        item.decode("utf-8", "replace")
-        for item in _read_bytes(path).split(b"\0")
-        if item
-    )
-
-
-def _portmapper(tokens, required=True):
-    for index, token in enumerate(tokens):
-        if token == "-portmapper" and index + 1 < len(tokens):
-            try:
-                return int(tokens[index + 1])
-            except ValueError:
-                raise SessionError("invalid ADS portmapper value")
-    if required:
-        raise SessionError("target ADS has no -portmapper argument")
-    return None
-
-
-def _proc_link(path, synthetic=False):
+def _portmapper(tokens):
+    if '-portmapper' not in tokens:
+        raise SessionError('target ADS has no -portmapper argument')
     try:
-        return os.path.realpath(os.readlink(path))
-    except OSError:
-        if synthetic and os.path.isfile(path):
-            return os.path.realpath(_read_text(path).strip())
-        raise
+        return int(tokens[tokens.index('-portmapper')+1])
+    except (ValueError,IndexError):
+        raise SessionError('invalid ADS portmapper value')
 
 
-def _mapped_library(maps_path, library_name="libgemx_nvt.so"):
-    with open(maps_path, "r") as stream:
+def _mapped_library(path):
+    with path.open() as stream:
         for line in stream:
-            fields = line.rstrip("\n").split(None, 5)
-            if len(fields) == 6 and library_name in fields[5]:
+            fields = line.rstrip('\n').split(None, 5)
+            if len(fields)==6 and os.path.basename(fields[5])=='libgemx_nvt.so':
                 return os.path.realpath(fields[5])
-    raise SessionError("target ADS has no mapped {0}".format(library_name))
-
-
-def _environment(path):
-    values = {}
-    for item in _read_bytes(path).split(b"\0"):
-        if not item or b"=" not in item:
-            continue
-        key, value = item.split(b"=", 1)
-        values[key.decode("utf-8", "replace")] = value.decode(
-            "utf-8", "replace"
-        )
-    return values
+    raise SessionError('target ADS has no mapped libgemx_nvt.so')
 
 
 def read_process_environment(proc_root, pid):
-    return _environment(os.path.join(proc_root, str(pid), "environ"))
+    entries=(Path(proc_root)/str(pid)/'environ').read_bytes().split(b'\0')
+    return dict(item.decode('utf-8','replace').split('=',1) for item in entries if b'=' in item)
 
 
 def sanitize_loader_path(value, require_existing=True):
-    components = []
-    seen = set()
+    paths=[]
     for raw in value.split(os.pathsep):
-        if not raw:
+        if not os.path.isabs(raw):
             continue
-        path = os.path.realpath(raw)
-        if not os.path.isabs(path):
-            continue
-        if require_existing and not os.path.isdir(path):
-            continue
-        if path in seen:
-            continue
-        seen.add(path)
-        components.append(path)
-    if not components:
-        raise SessionError("ADS loader path has no usable absolute directories")
-    return tuple(components)
+        path=os.path.realpath(raw)
+        if path not in paths and (not require_existing or os.path.isdir(path)):
+            paths.append(path)
+    if not paths:
+        raise SessionError('ADS loader path has no usable absolute directories')
+    return tuple(paths)
 
 
 def loader_path_sha256(components):
-    text = os.pathsep.join(components).encode("utf-8")
-    return hashlib.sha256(text).hexdigest()
+    return hashlib.sha256(os.pathsep.join(components).encode('utf-8')).hexdigest()
 
 
-class AdsIdentity(object):
-    __slots__ = (
-        "user",
-        "uid",
-        "pid",
-        "start_ticks",
-        "cwd",
-        "portmapper",
-        "library",
-        "library_sha256",
-        "loader_components",
-        "loader_sha256",
-    )
-
-    def __init__(
-        self,
-        user,
-        uid,
-        pid,
-        start_ticks,
-        cwd,
-        portmapper,
-        library,
-        library_sha256,
-        loader_components,
-    ):
-        self.user = user
-        self.uid = uid
-        self.pid = pid
-        self.start_ticks = start_ticks
-        self.cwd = cwd
-        self.portmapper = portmapper
-        self.library = library
+class AdsIdentity:
+    def __init__(self, user, uid, pid, start_ticks, cwd, portmapper=None, library=None,
+                 library_sha256=None, loader_components=(), executable=None):
+        self.user, self.uid, self.pid = user, uid, pid
+        self.start_ticks, self.cwd, self.executable = start_ticks, cwd, executable
+        self.portmapper, self.library = portmapper, library
         self.library_sha256 = library_sha256
         self.loader_components = tuple(loader_components)
         self.loader_sha256 = loader_path_sha256(self.loader_components)
 
     def stable_tuple(self):
-        return (
-            self.user,
-            self.uid,
-            self.pid,
-            self.start_ticks,
-            self.cwd,
-            self.portmapper,
-            self.library,
-            self.library_sha256,
-            self.loader_components,
-        )
+        return (self.user,self.uid,self.pid,self.start_ticks,self.cwd,self.executable,
+                self.portmapper,self.library,self.library_sha256,self.loader_components)
 
     def summary_lines(self):
-        return (
-            "ADS_USER={0}".format(self.user),
-            "ADS_PID={0}".format(self.pid),
-            "ADS_START_TICKS={0}".format(self.start_ticks),
-            "ADS_CWD={0}".format(self.cwd),
-            "ADS_PORTMAPPER={0}".format(self.portmapper),
-            "LIBGEMX_PATH={0}".format(self.library),
-            "LIBGEMX_SHA256={0}".format(self.library_sha256),
-            "ADS_LOADER_ENV_COMPONENT_COUNT={0}".format(
-                len(self.loader_components)
-            ),
-            "ADS_LOADER_ENV_SHA256={0}".format(self.loader_sha256),
-        )
+        return ('ADS_USER={}'.format(self.user), 'ADS_PID={}'.format(self.pid),
+                'ADS_START_TICKS={}'.format(self.start_ticks), 'ADS_CWD={}'.format(self.cwd),
+                'ADS_EXE={}'.format(self.executable), 'ADS_PORTMAPPER={}'.format(self.portmapper),
+                'LIBGEMX_PATH={}'.format(self.library), 'LIBGEMX_SHA256={}'.format(self.library_sha256),
+                'ADS_LOADER_ENV_COMPONENT_COUNT={}'.format(len(self.loader_components)),
+                'ADS_LOADER_ENV_SHA256={}'.format(self.loader_sha256))
 
 
-class ProcfsAdsLocator(object):
-    def __init__(
-        self, ads_user=None, uid=None, proc_root="/proc", target_pid=None,
-        require_portmapper=True,
-    ):
-        if ads_user is None:
+class ProcfsAdsLocator:
+    def __init__(self, ads_user=None, uid=None, proc_root='/proc', target_pid=None, require_portmapper=True):
+        if ads_user is None or uid is None:
+            if pwd is None:
+                raise SessionError('ADS discovery requires Linux')
+            if ads_user is None:
+                ads_user = pwd.getpwuid(os.getuid() if uid is None else uid).pw_name
             if uid is None:
-                uid = os.getuid()
-            if pwd is None:
-                raise SessionError("ADS session discovery requires Linux pwd support")
-            ads_user = pwd.getpwuid(uid).pw_name
-        if uid is None:
-            if pwd is None:
-                raise SessionError("ADS session discovery requires Linux pwd support")
-            uid = pwd.getpwnam(ads_user).pw_uid
-        self.ads_user = ads_user
-        self.uid = uid
+                uid = pwd.getpwnam(ads_user).pw_uid
+        self.ads_user, self.uid = ads_user, uid
         self.proc_root = os.path.abspath(proc_root)
         self.target_pid = target_pid
         self.require_portmapper = require_portmapper
 
-    def _process_dir(self, pid):
-        return os.path.join(self.proc_root, str(pid))
-
     def _matching_pids(self):
-        matches = []
-        names = os.listdir(self.proc_root) if self.target_pid is None else (str(self.target_pid),)
+        matches=[]
+        names=os.listdir(self.proc_root) if self.target_pid is None else [str(self.target_pid)]
         for name in names:
             if not name.isdigit():
                 continue
-            process_dir = self._process_dir(int(name))
+            p = Path(self.proc_root)/name
             try:
-                if _read_text(os.path.join(process_dir, "comm")).strip() != "hpeesofde":
-                    continue
-                if _status_uid(_read_text(os.path.join(process_dir, "status"))) != self.uid:
-                    continue
-                matches.append(int(name))
-            except (IOError, OSError, SessionError):
+                if (p/'comm').read_text().strip()=='hpeesofde' and _status_uid((p/'status').read_text())==self.uid:
+                    matches.append(int(name))
+            except (FileNotFoundError, ProcessLookupError):
                 continue
         return sorted(matches)
 
     def _read_identity(self, pid):
-        process_dir = self._process_dir(pid)
-        tokens = _cmdline(os.path.join(process_dir, "cmdline"))
-        library = _mapped_library(os.path.join(process_dir, "maps"))
-        if not os.path.isfile(library):
-            raise SessionError("mapped GEMX library is not a readable file")
-        environment = _environment(os.path.join(process_dir, "environ"))
-        loader = sanitize_loader_path(environment.get("LD_LIBRARY_PATH", ""))
-        return AdsIdentity(
-            user=self.ads_user,
-            uid=self.uid,
-            pid=pid,
-            start_ticks=_start_ticks(_read_text(os.path.join(process_dir, "stat"))),
-            cwd=_proc_link(
-                os.path.join(process_dir, "cwd"),
-                synthetic=self.proc_root != os.path.abspath("/proc"),
-            ),
-            portmapper=_portmapper(tokens, required=self.require_portmapper),
-            library=library,
-            library_sha256=sha256_file(library),
-            loader_components=loader,
-        )
+        p = Path(self.proc_root)/str(pid)
+        ticks = _start_ticks((p/'stat').read_text())
+        real_proc = self.proc_root == os.path.abspath('/proc')
+        if real_proc or (p/'cwd').is_symlink():
+            cwd = os.path.realpath(os.readlink(str(p/'cwd')))
+        else:
+            cwd = os.path.realpath((p/'cwd').read_text().strip())
+        exe = os.path.realpath(os.readlink(str(p/'exe'))) if real_proc else None
+        direct = {}
+        if self.require_portmapper:
+            tokens = (p/'cmdline').read_bytes().decode('utf-8','replace').split('\0')
+            port = _portmapper(tokens)
+            library = _mapped_library(p/'maps')
+            env = read_process_environment(self.proc_root,pid)
+            direct = dict(portmapper=port,library=library,library_sha256=sha256_file(library),
+                          loader_components=sanitize_loader_path(env.get('LD_LIBRARY_PATH','')))
+        if _start_ticks((p/'stat').read_text()) != ticks or _status_uid((p/'status').read_text())!=self.uid:
+            raise SessionChanged('process changed during discovery')
+        return AdsIdentity(self.ads_user,self.uid,pid,ticks,cwd,executable=exe,**direct)
 
     def locate(self):
-        matches = self._matching_pids()
+        matches=self._matching_pids()
         if not matches:
-            if self.target_pid is not None:
-                raise SessionNotFound(
-                    "ADS PID {0} was not found for the selected user".format(self.target_pid)
-                )
-            raise SessionNotFound("no existing ADS hpeesofde process found")
-        if len(matches) != 1:
-            raise MultipleSessions(
-                "expected one ADS hpeesofde process, found {0}".format(
-                    len(matches)
-                )
-            )
+            raise SessionNotFound('no selected ADS hpeesofde process')
+        if len(matches)!=1:
+            raise MultipleSessions('expected one ADS hpeesofde process, found {}'.format(len(matches)))
         return self._read_identity(matches[0])
 
     def validate(self, expected):
-        current = self.locate()
-        if current.stable_tuple() != expected.stable_tuple():
-            raise SessionChanged("ADS identity changed during the job")
+        current=self.locate()
+        if current.stable_tuple()!=expected.stable_tuple():
+            raise SessionChanged('ADS identity changed during the job')
         return current

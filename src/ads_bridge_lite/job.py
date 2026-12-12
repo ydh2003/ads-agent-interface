@@ -1,132 +1,107 @@
-"""Prepare and execute one complete AEL job in a short-lived process."""
-
-from __future__ import print_function
-
+"""Serialize a complete AEL request; preserve a nonce-bound receipt even on failure."""
+from contextlib import contextmanager, ExitStack
+import json
+import math
 import os
-
-try:
-    import fcntl
-except ImportError:  # pragma: no cover - Windows-only local test fallback
-    fcntl = None
-    import msvcrt
+from pathlib import Path
+import socket
+import time
 
 from .backends.gemx_ads2020 import Ads2020GemxTransport, build_load_command
 from .result import validate_nonce, wait_for_result
 from .session import sha256_file
 
-
-ENABLE_ENV = "ADS_BRIDGE_LITE_ENABLE"
+ENABLE_ENV = 'ADS_BRIDGE_LITE_ENABLE'
 
 
 class JobError(RuntimeError):
     pass
 
 
-def require_enabled():
-    if os.environ.get(ENABLE_ENV) != "1":
-        raise JobError(
-            "set {0}=1 to enable ADS command sending".format(ENABLE_ENV)
-        )
+def validate_job_file(job_path,runtime_dir,expected_sha256):
+    root=Path(runtime_dir).resolve(strict=True)
+    job=Path(job_path).resolve(strict=True)
+    if root not in job.parents or not job.is_file() or job.name in ('result.txt','.job.lock'):
+        raise JobError('expected a regular job inside the runtime directory')
+    actual=sha256_file(job)
+    if actual!=expected_sha256.lower():
+        raise JobError('job SHA-256 mismatch')
+    return str(job),actual
 
 
-def _inside(path, directory):
-    path = os.path.realpath(path)
-    directory = os.path.realpath(directory)
-    try:
-        return os.path.commonpath((path, directory)) == directory
-    except AttributeError:
-        prefix = directory.rstrip(os.sep) + os.sep
-        return path == directory or path.startswith(prefix)
-
-
-def validate_job_file(job_path, runtime_dir, expected_sha256):
-    job_path = os.path.realpath(job_path)
-    runtime_dir = os.path.realpath(runtime_dir)
-    if not os.path.isdir(runtime_dir):
-        raise JobError("runtime directory does not exist")
-    if not _inside(job_path, runtime_dir) or job_path == runtime_dir:
-        raise JobError("job file must stay inside the fixed runtime directory")
-    if not os.path.isfile(job_path):
-        raise JobError("job file does not exist")
-    actual = sha256_file(job_path)
-    if actual != expected_sha256.lower():
-        raise JobError(
-            "job SHA-256 mismatch: expected={0}, actual={1}".format(
-                expected_sha256.lower(), actual
-            )
-        )
-    return job_path, actual
-
-
-class SerialJobLock(object):
-    def __init__(self, runtime_dir):
-        self.path = os.path.join(os.path.realpath(runtime_dir), ".job.lock")
-        self.handle = None
-
-    def __enter__(self):
-        self.handle = open(self.path, "a+b")
+@contextmanager
+def lock(path):
+    with path.open('a+b') as handle:
         try:
-            if fcntl is not None:
-                fcntl.flock(
-                    self.handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB
-                )
+            if os.name=='posix':
+                import fcntl
+                fcntl.flock(handle,fcntl.LOCK_EX | fcntl.LOCK_NB)
             else:
-                self.handle.seek(0)
-                if not self.handle.read(1):
-                    self.handle.write(b"0")
-                    self.handle.flush()
-                self.handle.seek(0)
-                msvcrt.locking(self.handle.fileno(), msvcrt.LK_NBLCK, 1)
-        except (IOError, OSError):
-            self.handle.close()
-            self.handle = None
-            raise JobError("another ADS Bridge Lite job is already running")
-        return self
-
-    def __exit__(self, exc_type, exc, traceback):
-        if self.handle is not None:
-            if fcntl is not None:
-                fcntl.flock(self.handle.fileno(), fcntl.LOCK_UN)
-            else:
-                self.handle.seek(0)
-                msvcrt.locking(self.handle.fileno(), msvcrt.LK_UNLCK, 1)
-            self.handle.close()
-            self.handle = None
+                import msvcrt
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(),msvcrt.LK_NBLCK,1)
+        except OSError as exc:
+            raise JobError('another bridge job is running') from exc
+        yield  # Closing this descriptor releases the lock.
 
 
-def execute_job(
-    identity,
-    locator,
-    job_path,
-    job_sha256,
-    runtime_dir,
-    result_file,
-    nonce,
-    result_timeout=5.0,
-    expected_marker=None,
-    transport_factory=Ads2020GemxTransport,
-):
-    require_enabled()
+def save(path,record):
+    temp=path.with_suffix('.tmp')
+    temp.write_text(json.dumps(record,indent=2)+'\n',encoding='utf-8')
+    temp.replace(path)
+
+
+def execute_job(identity,locator,job_path,job_sha256,runtime_dir,result_file,nonce,
+                result_timeout=5.0,expected_marker=None,transport_factory=Ads2020GemxTransport):
+    if os.environ.get(ENABLE_ENV)!='1':
+        raise JobError('set ADS_BRIDGE_LITE_ENABLE=1 to send a job')
     validate_nonce(nonce)
-    job_path, actual_sha256 = validate_job_file(
-        job_path, runtime_dir, job_sha256
-    )
-    result_file = os.path.realpath(result_file)
-    expected_result = os.path.join(os.path.realpath(runtime_dir), "result.txt")
-    if result_file != expected_result:
-        raise JobError("result file must be <runtime-dir>/result.txt")
-
-    with SerialJobLock(runtime_dir):
+    if not math.isfinite(result_timeout) or result_timeout <= 0:
+        raise JobError('expected a finite positive result timeout')
+    root=Path(runtime_dir).resolve(strict=True)
+    result_path=root/'result.txt'
+    if Path(result_file).resolve()!=result_path or result_path.is_symlink():
+        raise JobError('expected result.txt inside runtime directory')
+    if result_path.exists() and (not result_path.is_file() or result_path.stat().st_nlink!=1):
+        raise JobError('unsafe result path')
+    with ExitStack() as stack:
+        stack.enter_context(lock(root/'.job.lock'))
+        if hasattr(identity,'start_ticks'):
+            locks=Path.home()/'.ads-agent-locks'
+            locks.mkdir(mode=0o700,exist_ok=True)
+            if locks.is_symlink() or (os.name=='posix' and (locks.stat().st_uid!=os.getuid() or locks.stat().st_mode & 0o077)):
+                raise JobError('expected a private session lock directory')
+            stack.enter_context(lock(locks/'{}-{}-{}'.format(socket.gethostname(),identity.pid,identity.start_ticks)))
+        job_path,actual=validate_job_file(job_path,root,job_sha256)
         locator.validate(identity)
-        with open(result_file, "w"):
-            pass
-        command = build_load_command(job_path)
-        transport = transport_factory(identity).send(command)
-        result = wait_for_result(
-            result_file,
-            nonce,
-            result_timeout,
-            expected_marker=expected_marker,
-        )
-        locator.validate(identity)
-        return actual_sha256, command, transport, result
+        receipts=root/'receipts'
+        receipts.mkdir(mode=0o700,exist_ok=True)
+        if receipts.is_symlink():
+            raise JobError('unexpected receipts link')
+        path=receipts/(nonce+'.json')
+        record=dict(nonce=nonce,job_sha256=actual,started=time.time(),state='not_sent',
+                    pid=getattr(identity,'pid',None),start_ticks=getattr(identity,'start_ticks',None))
+        with path.open('x') as stream:
+            json.dump(record,stream)
+        try:
+            sender=transport_factory(identity)
+            command=build_load_command(job_path)
+            result_path.write_bytes(b'')
+            record['state']='dispatched_unknown'
+            save(path,record)
+            transport=sender.send(command)
+            result=wait_for_result(str(result_path),nonce,result_timeout,expected_marker=expected_marker)
+            record.update(raw=result.raw,job_status=result.status)
+        finally:
+            try:
+                locator.validate(identity)
+                record['identity_unchanged']=True
+            except Exception:
+                record['identity_unchanged']=False
+                raise
+            finally:
+                record['checked']=time.time()
+                save(path,record)
+        record['state']='completed'
+        save(path,record)
+        return actual,command,transport,result
