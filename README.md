@@ -1,38 +1,55 @@
-# ADS Agent Interface · ADS Bridge Lite 1.0.0a2
+# ADS Agent Interface
 
-A Linux ADS Skill for design editing, native circuit simulation and dataset analysis, with an optional short-lived legacy GUI bridge. This alpha is distributed as source. Use your own licensed installation, profile and SSH alias.
+**Ask an agent to change a Keysight ADS schematic, run a fresh simulation and show what changed in the data.** Work over SSH on Linux. Saved designs and netlists do not need a running ADS GUI.
 
-## Choose the smallest installation
+English · [简体中文](README.zh-CN.md)　|　[Quick start](#quick-start) · [Agent skill](skills/ads/SKILL.md) · [Validation](docs/ADS_AGENT_WORKFLOW_VALIDATION.md) · [MIT](LICENSE)
 
-- **Standalone Skill:** copy the complete [skills/ads](skills/ads) folder into your agent's skills directory. Follow [profiles](skills/ads/references/profiles.md). Native netlists need `hpeesofsimScript` and `dsdump`; the SDK helpers need the matching vendor Python. No GUI bridge for these workflows.
-- **Exact ADS 2025 GUI:** [qualified Python add-on](skills/ads/references/python.md) separately installed. Worker-level tests do not qualify its entire MCP front end.
-- **Legacy GUI:** keep this full checkout on the ADS host, set `PYTHONPATH="$PWD/src"` and read the [bridge guide](docs/AGENT_USAGE.md). Copying only the Skill does not install the bridge, hooks or CLI.
+![A series resistor between two 50 ohm ports. Raising R from 50 to 75 ohms lowers the magnitude of S21 from 0.667 to 0.571 at all three frequencies.](docs/images/two-port.svg)
 
-| Task | Entry point |
+## What changed when the resistor changed?
+
+> `$ads` Work on a copy of TwoPort. Check that Rseries is 50 Ω, change it to 75 Ω, reopen the design and compare S21 against the original at 1, 1.5 and 2 GHz.
+
+On ADS 2025 build 610, the agent saved and reopened the schematic, generated both netlists and read the native `.ds` files. **S21 fell from 2/3 to 4/7** at all three frequencies. You can check the result by hand: for a series resistance R between two 50 Ω ports, `S21 = 100 / (100 + R)` with R in ohms.
+
+| What can go wrong? | What the helpers check |
 |---|---|
-| Solve staged text netlists (2017.01, 2020 Update 2, 2025) | [Native batch](skills/ads/references/batch.md) |
-| Inspect, plan, edit and netlist an ADS 2025 build 610 schematic without an X server | [Headless SDK](skills/ads/references/python.md#run-without-an-x11-server) and [guarded operations](skills/ads/references/operations.md) |
-| Read finite complex vectors and compare two sweeps | [Dataset helper](skills/ads/references/operations.md) |
-| ADS 2017.01 in-process commands | [AT-SPI and X11 Relay](skills/ads/references/ads2017-workspace.md#select-the-relay-trigger) |
-| ADS 2020 Update 2 in-process commands | [Direct AEL](skills/ads/references/legacy-ael.md), qualified GEMX hash and external timeout required |
+| A copied workspace still points to the original library. | Resolve the physical library before writing. External writes need explicit approval for that exact path. |
+| Another edit made the plan stale. | Check every expected value before applying the group, then read the values back. |
+| Yesterday's dataset looks like a new result. | Use a new run directory, reject existing datasets and record input and output hashes. |
+| Two sweeps look alike but use different grids. | Compare complex vectors on identical axes and check available port metadata. No silent interpolation. |
 
-## Quick start on the ADS host
+## Quick start
+
+**With an agent:** copy the whole [skills/ads](skills/ads) folder into your client's skills directory. Give it your SSH alias, [private ADS profile](skills/ads/references/profiles.md) and a working copy. The native workflows do not require the legacy bridge.
+
+**From a terminal:** try the [two-port netlist](skills/ads/assets/two-port.net) without a PDK. Run from the checkout root on a licensed Linux ADS host. Replace the profile path; the final command needs the matching ADS 2025 Python SDK.
 
 ```bash
-source "$profile"
+source /path/to/ads-profile.sh
 h="$PWD/skills/ads/scripts"
+lab=$(mktemp -d)
 python3 "$h/solve_netlist.py" doctor
-python3 "$h/solve_netlist.py" --source "$PWD/skills/ads/assets" --run-dir "$new_run" \
-  --netlist two-port.net --expect-dataset two-port.net.ds
-python3 "$h/solve_netlist.py" collect --run-dir "$new_run"
+python3 "$h/solve_netlist.py" --source "$PWD/skills/ads/assets" \
+  --run-dir "$lab/base" --netlist two-port.net --expect-dataset two-port.net.ds
+python3 "$h/solve_netlist.py" collect --run-dir "$lab/base"
+"$ADS_PYTHON" "$h/dataset.py" "$lab/base/two-port.net.ds" \
+  --block SP1.SP --vector 'S[2,1]'
 ```
 
-Use an absolute, unused directory. A dataset filename is an expectation, not a solver output override. Inspect the actual analysis, sweep, units and convergence. Use trusted netlists only. Read [release behavior](skills/ads/references/operations.md) before upgrading: writes to external libraries are guarded, legacy `set` needs an explicitly verified library and `wait-simulation` reports observations, not success. `inspect` and `run-job` are offline by default. Use `python3 -m ads_bridge_lite check-update --json` explicitly or opt in with `ADS_BRIDGE_LITE_UPDATE_CHECK=1`.
+Expect three real values near **0.6667** with zero imaginary part. `doctor` detects tools, not a license. `--expect-dataset` checks the name ADS produces; it does not rename the output. Use trusted netlists only.
 
-```bash
-export PYTHONPATH="$PWD/src"
-python3 -B -m unittest discover -s tests
-python3 -m ads_bridge_lite --help
-```
+## Choose your workflow
 
-[Validation by build](docs/ADS_AGENT_WORKFLOW_VALIDATION.md) · [Compatibility](docs/COMPATIBILITY.md) · [Qualification limits](docs/QUALIFICATION.md) · [Job contract](docs/JOB_CONTRACT.md) · [Developer notes](docs/developer/zh-CN/README.md) · [MIT license](LICENSE)
+| Task | Start here |
+|---|---|
+| Solve a netlist or inspect a run after disconnecting | [Native batch and dsdump](skills/ads/references/batch.md) · tested on 2017.01, 2020 Update 2 and 2025 |
+| Edit a saved schematic or compare datasets | [Headless Python](skills/ads/references/python.md#run-without-an-x11-server) · [Plan, apply and compare](skills/ads/references/operations.md) |
+| Work in a particular open GUI | [2025 add-on](skills/ads/references/python.md) · [2017 Relay](skills/ads/references/ads2017-workspace.md) · [2020 direct AEL](skills/ads/references/legacy-ael.md) |
+| Prepare an EM network for circuit simulation | Companion [HFSS Agent Skill](https://github.com/ydh2003/hfss-agent-skill) for simulation and Touchstone checks |
+
+**ADS Bridge Lite 1.0.0a2** · GUI transports are build-specific and require separate setup. For legacy use, keep the full checkout and follow the [bridge guide](docs/AGENT_USAGE.md). A GUI observation is not proof of solver success. Update checks are opt-in.
+
+[Compatibility](docs/COMPATIBILITY.md) · [Qualification limits](docs/QUALIFICATION.md) · [Job contract](docs/JOB_CONTRACT.md) · [中文开发文档](docs/developer/zh-CN/README.md)
+
+Run the offline tests with `PYTHONPATH=src python3 -B -m unittest discover -s tests`.

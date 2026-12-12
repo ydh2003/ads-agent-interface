@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 344" width="1120" height="344" role="img" aria-labelledby="title desc">
+<title id="title">ADS: change one resistor and compare the two sweeps</title>
+<desc id="desc">Two 50 ohm ports with a series resistor. Increasing the resistor from 50 to 75 ohms lowers the magnitude of S21 from 0.667 to 0.571 at 1, 1.5 and 2 GHz.</desc>
+<defs>
+  <linearGradient id="bg" x2="1" y2=".6"><stop stop-color="#08373f"/><stop offset="1" stop-color="#08182a"/></linearGradient>
+  <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#a0e8ed" opacity=".16"/></pattern>
+</defs>
+<rect width="1120" height="344" rx="20" fill="url(#bg)"/>
+<rect width="520" height="344" rx="20" fill="url(#dots)"/>
+<g font-family="Arial,Helvetica,sans-serif" fill="#f1fbff">
+  <g font-size="19" font-weight="bold" letter-spacing="2"><text x="41" y="47" fill="#64e6c5">01 / SCHEMATIC</text><text x="569" y="47" fill="#64e6c5">02 / TRANSMISSION</text></g>
+  <path d="M520 29V144M520 200V315" stroke="#3e626d"/><path d="M503 172H535m-12-12 12 12-12 12" stroke="#64e6c5" stroke-width="3" fill="none"/>
+  <g text-anchor="middle">
+    <text x="260" y="111" font-size="24" font-weight="bold">Rseries</text>
+    <g fill="none" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"><path d="M83 155H176M344 155H437" stroke="#b5dfdf"/><path d="M176 155l12-23 24 46 24-46 24 46 24-46 24 46 24-46 12 23" stroke="#ffbf69"/><g stroke="#64e6c5" fill="#0a2b38"><circle cx="83" cy="155" r="13"/><circle cx="437" cy="155" r="13"/></g></g>
+    <g font-size="19" fill="#c4dcdf"><text x="83" y="202">P1 · 50 Ω</text><text x="437" y="202">P2 · 50 Ω</text></g>
+    <rect x="100" y="243" width="126" height="57" rx="10" fill="#0f4249" stroke="#64e6c5"/><rect x="294" y="243" width="126" height="57" rx="10" fill="#392f27" stroke="#ffbf69"/>
+    <text x="163" y="281" font-size="29" fill="#64e6c5" font-weight="bold">50 Ω</text><text x="357" y="281" font-size="29" fill="#ffbf69" font-weight="bold">75 Ω</text>
+    <path d="M242 271h36m-10-10 10 10-10 10" fill="none" stroke="#b5dfdf" stroke-width="3"/>
+  </g>
+  <text x="1075" y="47" font-size="20" text-anchor="end" fill="#c4dcdf">|S21| · linear</text>
+  <path d="M622 90H945M622 166H945M622 242H945M635 80V258M783 80V258M931 80V258" stroke="#345462" stroke-dasharray="4 5"/>
+  <g font-size="18" fill="#afc9d4" text-anchor="end"><text x="608" y="96">0.70</text><text x="608" y="172">0.60</text><text x="608" y="248">0.50</text></g>
+  <g stroke="#64e6c5" stroke-width="4" fill="#0a2533"><path d="M635 115H931"/><circle cx="635" cy="115" r="8"/><circle cx="783" cy="115" r="8"/><circle cx="931" cy="115" r="8"/></g>
+  <g fill="#ffbf69"><path d="M635 188H931" stroke="#ffbf69" stroke-width="4"/><rect x="627" y="180" width="16" height="16"/><rect x="775" y="180" width="16" height="16"/><rect x="923" y="180" width="16" height="16"/></g>
+  <g font-weight="bold" font-size="31"><text x="976" y="125" fill="#64e6c5">0.667</text><text x="976" y="198" fill="#ffbf69">0.571</text></g>
+  <g text-anchor="middle" font-size="21" fill="#c4dcdf"><text x="635" y="291">1.0</text><text x="783" y="291">1.5</text><text x="931" y="291">2.0</text><text x="1020" y="291">GHz</text></g>
+</g>
+</svg>
