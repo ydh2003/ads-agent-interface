@@ -128,7 +128,10 @@ def solve(install, run_dir, netlist_name, dataset_name):
             raise RuntimeError('dsdump did not produce a usable export')
         if file_sha256(staged_path(run_dir,dataset_name)) != before:
             raise RuntimeError('dataset changed during export')
-        report.update(dataset_sha256=before,dataset_dump=str(dump.relative_to(run_dir)),status='exported')
+        if dump.is_symlink() or dataset.stat().st_nlink != 1 or dump.stat().st_nlink != 1:
+            raise RuntimeError('unexpected shared dataset or dump')
+        report.update(dataset_sha256=before, dataset_dump=str(dump.relative_to(run_dir)),
+                      dataset_dump_sha256=file_sha256(dump), status='exported')
     except (Exception,KeyboardInterrupt) as exc:
         report.update(status='interrupted_unknown' if isinstance(exc,KeyboardInterrupt) else 'failed',error=str(exc))
         raise
@@ -162,6 +165,10 @@ def main():
         info=json.loads((a.run_dir/'.ads-run'/'status.json').read_text(encoding='utf-8'))
         if a.action=='collect' and (info['status']!='exported' or file_sha256(staged_path(a.run_dir,info['dataset']))!=info['dataset_sha256']):
             raise ValueError('no unchanged exported dataset')
+        if a.action == 'collect' and 'dataset_dump_sha256' in info:
+            dump = a.run_dir / '.ads-run' / 'dataset.txt'
+            if dump.is_symlink() or file_sha256(dump) != info['dataset_dump_sha256']:
+                raise ValueError('dataset dump changed since export')
         print(json.dumps(info))
         return 0
     if not a.netlist or not a.dataset or (a.input and not a.source):

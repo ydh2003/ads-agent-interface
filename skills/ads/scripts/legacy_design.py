@@ -33,8 +33,17 @@ def confirm_local_library(root,name,confirmed):
     # operator check of the live mapping, plus a unique simple local DEFINE.
     if not confirmed:
         raise ValueError('set requires --verified-library after confirming the live ADS mapping')
+    if (root / 'lib.defs').is_symlink():
+        raise ValueError('linked lib.defs is unsupported for edits')
     paths=[]
+    write_paths=[]
     for line in (root/'lib.defs').read_text(encoding='utf-8').splitlines():
+        if re.match(r'^\s*ASSIGN\s+',line,re.I):
+            words=shlex.split(line, comments=True)
+            if len(words)>=3 and words[1]==name and words[2].lower()=='writepath':
+                if len(words)!=4 or any(c in words[3] for c in '$%~'):
+                    raise ValueError('unsupported library writePath')
+                write_paths.append((root/words[3]).resolve(strict=True))
         if not re.match(r'^\s*DEFINE\s+',line,re.I):
             continue
         words=shlex.split(line, comments=True)
@@ -44,6 +53,9 @@ def confirm_local_library(root,name,confirmed):
             paths.append((root/words[2]).resolve(strict=True))
     if len(paths)!=1 or paths[0]!=confirmed.resolve(strict=True) or root not in paths[0].parents or not paths[0].is_dir():
         raise ValueError('unconfirmed, ambiguous or external library; use read-only mode')
+    if write_paths and write_paths != paths:
+        raise ValueError('ambiguous or different library writePath')
+    return paths[0]
 
 
 def execute(args):
@@ -53,7 +65,14 @@ def execute(args):
     if not (workspace/'lib.defs').is_file() or not re.fullmatch(r'[^:\s]+:[^:\s]+:schematic',args.cellview):
         raise ValueError('expected existing workspace and library:cell:schematic')
     if args.action=='set':
-        confirm_local_library(workspace,args.cellview.split(':')[0],args.verified_library)
+        name, cell, view = args.cellview.split(':')
+        library = confirm_local_library(workspace, name, args.verified_library)
+        if cell in ('.','..') or '/' in cell or '\\' in cell:
+            raise ValueError('expected a single local cell')
+        source = library / cell / view / 'sch.oa'
+        if (source.resolve(strict=True) != source or not source.is_file()
+                or source.stat().st_nlink != 1):
+            raise ValueError('expected an unlinked local schematic copy')
     runtime=args.runtime_dir.resolve(strict=True)
     if not runtime.is_dir() or runtime.stat().st_uid!=os.getuid() or runtime.stat().st_mode & 0o077:
         raise ValueError('use a private runtime directory')

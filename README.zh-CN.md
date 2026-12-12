@@ -53,3 +53,7 @@ python3 "$h/solve_netlist.py" collect --run-dir "$lab/base"
 [兼容性](docs/COMPATIBILITY.md) · [验证边界](docs/QUALIFICATION.md) · [任务约定](docs/JOB_CONTRACT.md) · [中文开发文档](docs/developer/zh-CN/README.md)
 
 离线测试：`PYTHONPATH=src python3 -B -m unittest discover -s tests`。
+
+## 本地候选：旧版回归与多维数据
+
+在 2017.01 `470.update0.2` 重验了串联电阻和四端口工作区，两者改变的参数不同。[操作说明](skills/ads/references/operations.md)包含两套独立数值检查、物理库写路径保护和 `dsdump` 摘要绑定。ADS 2025 build 610 使用 `dataset.py --grid` 保留多维坐标。此版本为源码候选，未发布新包。复制完整 Skill 并保留旧目录以便回退。

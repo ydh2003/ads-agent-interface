@@ -53,3 +53,7 @@ Expect three real values near **0.6667** with zero imaginary part. `doctor` dete
 [Compatibility](docs/COMPATIBILITY.md) · [Qualification limits](docs/QUALIFICATION.md) · [Job contract](docs/JOB_CONTRACT.md) · [中文开发文档](docs/developer/zh-CN/README.md)
 
 Run the offline tests with `PYTHONPATH=src python3 -B -m unittest discover -s tests`.
+
+## Candidate notes: repeatable legacy checks
+
+The opt-in 2017.01 workflow was repeated on `470.update0.2`. The two-terminal-pair fixture and the existing four-port example change **different** parameters. The new [guarded operations](skills/ads/references/operations.md) show the two independent checks. Both use a new directory and a digest-bound dump. An ambiguous write path, shared schematic, stale value or existing dataset blocks the affected operation. On 2025 build 610, use `dataset.py --grid` for named multidimensional axes. This is a local source candidate, not another package release. Install the complete Skill folder and keep the previous checkout for rollback.
